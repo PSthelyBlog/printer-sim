@@ -1,0 +1,107 @@
+---
+name: blueprint-authoring
+description: This skill should be used when the user asks to "print" a 2D/3D model, generate a Three.js asset, create a glTF model, or design/revise/compose printer-sim blueprints. Covers the blueprint JSON format, primitives, 2D shapes, sub-model composition via refs, materials, and the print/self-repair workflow.
+version: 0.1.0
+---
+
+# Blueprint Authoring — 2D/3D Printer Simulator
+
+Blueprints are small declarative JSON files describing a model. The bundled
+engine ("the printer") turns a blueprint into a self-contained glTF 2.0 file
+that Three.js loads with its stock `GLTFLoader` — no runtime library needed.
+The blueprint is the source of truth: revise the model by editing the
+blueprint and reprinting, never by editing the printed file.
+
+## Printing
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/print.mjs" <blueprint.json> [-o <output.gltf>]
+```
+
+Project convention: blueprints under `blueprints/<model>/`, printed assets
+under `assets/<model>/` (generated — safe to gitignore).
+
+The printer is deterministic (same blueprint → byte-identical output) and
+all-or-nothing: on any violation it exits 1 with one stderr line per offense,
+`error: <file>: <json.path>: <constraint>`, and writes nothing. Fix the named
+path and re-run (up to 3 self-repair attempts before reporting failure).
+
+## Format
+
+```json
+{
+  "blueprint": 1,
+  "name": "cart",
+  "unit": "meter",
+  "parts": [
+    { "type": "box", "name": "bed", "size": [2, 0.2, 1], "translate": [0, 0.6, 0],
+      "material": { "color": "#7a5230", "roughness": 0.8 } },
+    { "type": "ref", "name": "wheel_left", "file": "wheel.blueprint.json", "translate": [-0.8, 0.25, 0.6] },
+    { "type": "ref", "name": "wheel_right", "file": "wheel.blueprint.json", "translate": [0.8, 0.25, 0.6] }
+  ]
+}
+```
+
+Rules that reject a print if broken:
+- `blueprint` must be `1`; `name` non-empty; `parts` non-empty.
+- Part `name`s must be **unique within one blueprint file** — they become the
+  Three.js node names for `scene.getObjectByName(...)`.
+- Every dimension must be **> 0** (never auto-clamped).
+- **Unknown fields are rejected** — no typo survives silently.
+- `null` for an optional field means "absent, use the default".
+
+Conventions: units are meters, **+Y is up**, angles are **degrees**, and
+multi-axis `rotate: [x, y, z]` applies X then Y then Z — identical to
+`object.rotation.set(...)` in Three.js. Solids are centered on their origin;
+place them with `translate`.
+
+Common part fields (all optional): `translate: [x,y,z]`, `rotate: [x,y,z]`
+degrees, `scale: [x,y,z]` (> 0), and — on shape parts only, not `group`/`ref`
+— `material: { "color": "#rrggbb", "metalness": 0-1, "roughness": 0-1,
+"opacity": 0-1 }` (a material on a group would silently apply to nothing, so
+it is rejected). Parts without a material print visibly neutral gray.
+`opacity < 1` renders transparent.
+
+### Part types
+
+| type | required | optional |
+|---|---|---|
+| `box` | `size: [w,h,d]` | |
+| `sphere` | `radius` | `widthSegments` (32), `heightSegments` (16) |
+| `cylinder` | `radius`, `height` | `radialSegments` (32) — axis +Y |
+| `cone` | `radius`, `height` | `radialSegments` (32) — apex up |
+| `torus` | `radius`, `tube` | `radialSegments` (24), `tubularSegments` (48) — lies flat |
+| `plane` | `size: [w,h]` | — flat quad in xy at z=0, faces +z |
+| `polygon` | `points: [[x,y],…]` (≥3, simple — self-intersection is rejected) | `extrude` |
+| `circle` | `radius` | `segments` (48), `extrude` |
+| `roundedRect` | `size: [w,h]`, `cornerRadius` | `cornerSegments` (8), `extrude` |
+| `group` | `children: [parts…]` | — transform applies to all children |
+| `ref` | `file` (path relative to this blueprint) | — instances a sub-model |
+
+2D shapes print as flat meshes in the xy-plane at z=0 (double-sided);
+`extrude: <depth>` is the explicit opt-in that gives them depth, centered on
+z=0. Rotate flat shapes with `rotate: [-90, 0, 0]` to lay them on the ground.
+
+### Composing complex models
+
+Split anything repeated or logically separate into its own blueprint file and
+instance it with `ref` parts — each `ref` produces an independent instance at
+its own transform. Refs resolve relative to the referencing file, may nest to
+any depth, and cycles are rejected with the file chain named. Design
+sub-models centered at their own origin so instances place cleanly.
+
+For a full worked example (multi-file model, 2D + extrusion + materials), see
+[references/example-cart.md](references/example-cart.md).
+
+## Integration in Three.js
+
+```js
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+new GLTFLoader().load('assets/cart/cart.gltf', (gltf) => {
+  scene.add(gltf.scene);
+  gltf.scene.getObjectByName('wheel_left').rotation.x += 0.1; // parts are addressable
+});
+```
+
+Every blueprint part name exists as a node in the loaded scene, case-preserved.
+Materials are standard PBR (`MeshStandardMaterial`) — add lights to the scene.

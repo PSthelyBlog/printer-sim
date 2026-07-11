@@ -1,0 +1,73 @@
+// Structural oracles for the plugin itself (spec R1) and the documented
+// project-layout convention (C19): manifest well-formed, components in the
+// auto-discovered locations, docs teach the blueprints/ + assets/ split and
+// the engine invocation.
+
+import { describe, it, expect } from 'vitest';
+import { readFileSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const read = (p) => readFileSync(join(root, p), 'utf8');
+
+describe('plugin structure (R1)', () => {
+  it('manifest exists at .claude-plugin/plugin.json with a kebab-case name', () => {
+    const manifest = JSON.parse(read('.claude-plugin/plugin.json'));
+    expect(manifest.name).toBe('printer-sim');
+    expect(manifest.name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+    expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(manifest.description.length).toBeGreaterThan(10);
+  });
+
+  it('the /print command exists with frontmatter and uses ${CLAUDE_PLUGIN_ROOT}', () => {
+    const cmd = read('commands/print.md');
+    expect(cmd).toMatch(/^---\n/);
+    expect(cmd).toContain('description:');
+    expect(cmd).toContain('${CLAUDE_PLUGIN_ROOT}/scripts/print.mjs');
+    expect(cmd).toContain('$ARGUMENTS');
+    expect(cmd).not.toMatch(/\/Users\//); // no hardcoded absolute paths
+  });
+
+  it('the blueprint-authoring skill exists with name and description frontmatter', () => {
+    const skill = read('skills/blueprint-authoring/SKILL.md');
+    expect(skill).toMatch(/^---\n/);
+    expect(skill).toContain('name: blueprint-authoring');
+    expect(skill).toMatch(/description: .{50,}/); // rich enough to trigger on
+    expect(skill).not.toMatch(/\/Users\//);
+    expect(existsSync(join(root, 'skills/blueprint-authoring/references/example-cart.md'))).toBe(true);
+  });
+
+  it('the engine the docs point at actually exists and is the CLI edge', () => {
+    expect(existsSync(join(root, 'scripts/print.mjs'))).toBe(true);
+    for (const mod of ['validate', 'compose', 'geometry', 'shape2d', 'transform', 'gltf']) {
+      expect(existsSync(join(root, `scripts/lib/${mod}.mjs`)), `scripts/lib/${mod}.mjs`).toBe(true);
+    }
+  });
+});
+
+describe('documented conventions (C19)', () => {
+  // @clause C19
+  it('command and skill both teach the blueprints/ + assets/ split', () => {
+    for (const doc of ['commands/print.md', 'skills/blueprint-authoring/SKILL.md']) {
+      const text = read(doc);
+      expect(text, doc).toMatch(/blueprints\/</);
+      expect(text, doc).toMatch(/assets\/</);
+    }
+  });
+
+  // @clause C5, C15, C18 — the documented conventions must match the engine's
+  it('skill documents degrees, +Y up, and X-then-Y-then-Z rotation order', () => {
+    const skill = read('skills/blueprint-authoring/SKILL.md');
+    expect(skill).toMatch(/degrees/);
+    expect(skill).toMatch(/\+Y is up/);
+    expect(skill).toMatch(/X then Y then Z/);
+  });
+
+  it('skill documents the self-repair contract: path-named errors, all-or-nothing output', () => {
+    const skill = read('skills/blueprint-authoring/SKILL.md');
+    expect(skill).toMatch(/exits 1/);
+    expect(skill).toMatch(/writes nothing/);
+    expect(skill).toMatch(/byte-identical/);
+  });
+});

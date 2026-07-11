@@ -1,0 +1,13 @@
+{
+  "blueprint": 1,
+  "name": "showcase",
+  "unit": "meter",
+  "parts": [
+    { "type": "box", "name": "pedestal", "size": [2, 0.4, 2], "translate": [0, 0.2, 0], "material": { "color": "#555566", "roughness": 0.9 } },
+    { "type": "torus", "name": "ring", "radius": 0.6, "tube": 0.12, "translate": [0, 1.2, 0], "rotate": [90, 0, 0], "material": { "color": "#ddaa33", "metalness": 1, "roughness": 0.3 } },
+    { "type": "polygon", "name": "arrow-badge", "points": [[0, 0.5], [-0.4, -0.3], [0, -0.1], [0.4, -0.3]], "extrude": 0.08, "translate": [0, 0.7, 1.05], "material": { "color": "#cc3344" } },
+    { "type": "circle", "name": "window", "radius": 0.3, "segments": 32, "translate": [0, 1.2, -1.01], "material": { "color": "#88ccff", "opacity": 0.4 } },
+    { "type": "ref", "name": "pillar_left", "file": "pillar.blueprint.json", "translate": [-0.8, 0.4, 0] },
+    { "type": "ref", "name": "pillar_right", "file": "pillar.blueprint.json", "translate": [0.8, 0.4, 0], "rotate": [0, 180, 0] }
+  ]
+}

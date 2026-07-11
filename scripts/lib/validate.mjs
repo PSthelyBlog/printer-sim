@@ -1,0 +1,326 @@
+// Blueprint validation. Collects every violation as { path, message } with
+// the JSON path of the offense (contract C2, C3). Dimensions must be > 0
+// (C4). Explicit null means "absent — use the default" (C17), applied by
+// normalize() before the rules run.
+
+export const PART_TYPES = [
+  'box', 'sphere', 'cylinder', 'cone', 'torus', 'plane',
+  'polygon', 'circle', 'roundedRect', 'group', 'ref',
+];
+
+const COMMON_FIELDS = ['type', 'name', 'translate', 'rotate', 'scale'];
+
+// material renders only on mesh parts; on group/ref it would be a silent
+// no-op, so it is rejected there as an unknown field (C2's principle).
+const MATERIAL_TYPES = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'plane', 'polygon', 'circle', 'roundedRect'];
+
+const TYPE_FIELDS = {
+  box: ['size'],
+  sphere: ['radius', 'widthSegments', 'heightSegments'],
+  cylinder: ['radius', 'height', 'radialSegments'],
+  cone: ['radius', 'height', 'radialSegments'],
+  torus: ['radius', 'tube', 'radialSegments', 'tubularSegments'],
+  plane: ['size'],
+  polygon: ['points', 'extrude'],
+  circle: ['radius', 'segments', 'extrude'],
+  roundedRect: ['size', 'cornerRadius', 'cornerSegments', 'extrude'],
+  group: ['children'],
+  ref: ['file'],
+};
+
+// C17: a property explicitly set to null is treated as absent.
+export function normalize(value) {
+  if (Array.isArray(value)) return value.map(normalize);
+  if (value !== null && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v === null) continue;
+      out[k] = normalize(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isFiniteNumber = (v) => typeof v === 'number' && Number.isFinite(v);
+
+export function validateBlueprint(raw) {
+  const doc = normalize(raw);
+  const errors = [];
+  if (!isObject(doc)) {
+    return { ok: false, errors: [{ path: '$', message: 'blueprint must be a JSON object' }], doc };
+  }
+  for (const key of Object.keys(doc)) {
+    if (!['blueprint', 'name', 'unit', 'parts'].includes(key)) {
+      errors.push({ path: key, message: 'unknown field (allowed: blueprint, name, unit, parts)' });
+    }
+  }
+  if (doc.blueprint !== 1) {
+    errors.push({ path: 'blueprint', message: 'must be the number 1 (format version)' });
+  }
+  if (typeof doc.name !== 'string' || doc.name.length === 0) {
+    errors.push({ path: 'name', message: 'must be a non-empty string' });
+  }
+  if (doc.unit !== undefined && doc.unit !== 'meter') {
+    errors.push({ path: 'unit', message: 'must be "meter" (the only unit in v1)' });
+  }
+  if (!Array.isArray(doc.parts) || doc.parts.length === 0) {
+    errors.push({ path: 'parts', message: 'must be a non-empty array of parts' });
+  } else {
+    doc.parts.forEach((part, i) => validatePart(part, `parts[${i}]`, errors));
+  }
+  return { ok: errors.length === 0, errors, doc };
+}
+
+function validatePart(part, path, errors) {
+  if (!isObject(part)) {
+    errors.push({ path, message: 'part must be a JSON object' });
+    return;
+  }
+  if (typeof part.type !== 'string' || !PART_TYPES.includes(part.type)) {
+    errors.push({ path: `${path}.type`, message: `must be one of: ${PART_TYPES.join(', ')}` });
+    return;
+  }
+  const hasMaterial = MATERIAL_TYPES.includes(part.type);
+  const allowed = [...COMMON_FIELDS, ...(hasMaterial ? ['material'] : []), ...TYPE_FIELDS[part.type]];
+  for (const key of Object.keys(part)) {
+    if (!allowed.includes(key)) {
+      errors.push({ path: `${path}.${key}`, message: `unknown field for type "${part.type}" (allowed: ${allowed.join(', ')})` });
+    }
+  }
+  if (typeof part.name !== 'string' || part.name.length === 0) {
+    errors.push({ path: `${path}.name`, message: 'must be a non-empty string' });
+  }
+  checkVec3(part.translate, `${path}.translate`, errors, {});
+  checkVec3(part.rotate, `${path}.rotate`, errors, {});
+  checkVec3(part.scale, `${path}.scale`, errors, { positive: true });
+  if (hasMaterial && part.material !== undefined) checkMaterial(part.material, `${path}.material`, errors);
+
+  const dim = (field) => checkDimension(part[field], `${path}.${field}`, errors, field in requiredOf(part.type));
+  const seg = (field, min, max) => checkSegments(part[field], `${path}.${field}`, errors, min, max);
+
+  switch (part.type) {
+    case 'box':
+      checkSizeVec(part.size, `${path}.size`, errors, 3);
+      break;
+    case 'sphere':
+      dim('radius');
+      seg('widthSegments', 3, 256);
+      seg('heightSegments', 2, 128);
+      break;
+    case 'cylinder':
+    case 'cone':
+      dim('radius');
+      dim('height');
+      seg('radialSegments', 3, 256);
+      break;
+    case 'torus':
+      dim('radius');
+      dim('tube');
+      seg('radialSegments', 3, 256);
+      seg('tubularSegments', 3, 256);
+      break;
+    case 'plane':
+      checkSizeVec(part.size, `${path}.size`, errors, 2);
+      break;
+    case 'polygon':
+      checkPoints(part.points, `${path}.points`, errors);
+      if (part.extrude !== undefined) checkDimension(part.extrude, `${path}.extrude`, errors, true);
+      break;
+    case 'circle':
+      dim('radius');
+      seg('segments', 3, 256);
+      if (part.extrude !== undefined) checkDimension(part.extrude, `${path}.extrude`, errors, true);
+      break;
+    case 'roundedRect': {
+      checkSizeVec(part.size, `${path}.size`, errors, 2);
+      checkDimension(part.cornerRadius, `${path}.cornerRadius`, errors, true);
+      seg('cornerSegments', 1, 64);
+      if (part.extrude !== undefined) checkDimension(part.extrude, `${path}.extrude`, errors, true);
+      if (
+        Array.isArray(part.size) && part.size.length === 2 &&
+        isFiniteNumber(part.cornerRadius) &&
+        isFiniteNumber(part.size[0]) && isFiniteNumber(part.size[1]) &&
+        part.cornerRadius > Math.min(part.size[0], part.size[1]) / 2
+      ) {
+        errors.push({ path: `${path}.cornerRadius`, message: 'must be at most half of the smaller side' });
+      }
+      break;
+    }
+    case 'group':
+      if (!Array.isArray(part.children) || part.children.length === 0) {
+        errors.push({ path: `${path}.children`, message: 'must be a non-empty array of parts' });
+      } else {
+        part.children.forEach((child, i) => validatePart(child, `${path}.children[${i}]`, errors));
+      }
+      break;
+    case 'ref':
+      if (typeof part.file !== 'string' || part.file.length === 0) {
+        errors.push({ path: `${path}.file`, message: 'must be a non-empty string (path to a blueprint file)' });
+      }
+      break;
+  }
+}
+
+// Required scalar dimensions per type (everything listed here must be present).
+function requiredOf(type) {
+  return {
+    sphere: { radius: true },
+    cylinder: { radius: true, height: true },
+    cone: { radius: true, height: true },
+    torus: { radius: true, tube: true },
+    circle: { radius: true },
+  }[type] ?? {};
+}
+
+// C4: dimensions are finite numbers strictly greater than 0.
+function checkDimension(value, path, errors, required) {
+  if (value === undefined) {
+    if (required) errors.push({ path, message: 'required field is missing' });
+    return;
+  }
+  if (!isFiniteNumber(value) || value <= 0) {
+    errors.push({ path, message: 'must be a finite number greater than 0' });
+  }
+}
+
+function checkSizeVec(value, path, errors, length) {
+  if (value === undefined) {
+    errors.push({ path, message: 'required field is missing' });
+    return;
+  }
+  if (!Array.isArray(value) || value.length !== length) {
+    errors.push({ path, message: `must be an array of ${length} numbers` });
+    return;
+  }
+  value.forEach((v, i) => {
+    if (!isFiniteNumber(v) || v <= 0) {
+      errors.push({ path: `${path}[${i}]`, message: 'must be a finite number greater than 0' });
+    }
+  });
+}
+
+function checkSegments(value, path, errors, min, max) {
+  if (value === undefined) return;
+  if (!Number.isInteger(value) || value < min || value > max) {
+    errors.push({ path, message: `must be an integer between ${min} and ${max}` });
+  }
+}
+
+function checkVec3(value, path, errors, { positive = false }) {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.length !== 3) {
+    errors.push({ path, message: 'must be an array of 3 numbers' });
+    return;
+  }
+  value.forEach((v, i) => {
+    if (!isFiniteNumber(v) || (positive && v <= 0)) {
+      errors.push({
+        path: `${path}[${i}]`,
+        message: positive ? 'must be a finite number greater than 0' : 'must be a finite number',
+      });
+    }
+  });
+}
+
+function checkMaterial(mat, path, errors) {
+  if (!isObject(mat)) {
+    errors.push({ path, message: 'must be an object' });
+    return;
+  }
+  const allowed = ['color', 'metalness', 'roughness', 'opacity'];
+  for (const key of Object.keys(mat)) {
+    if (!allowed.includes(key)) {
+      errors.push({ path: `${path}.${key}`, message: `unknown field (allowed: ${allowed.join(', ')})` });
+    }
+  }
+  if (mat.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(mat.color)) {
+    errors.push({ path: `${path}.color`, message: 'must be a hex color string like "#4488ff"' });
+  }
+  for (const key of ['metalness', 'roughness', 'opacity']) {
+    if (mat[key] !== undefined && (!isFiniteNumber(mat[key]) || mat[key] < 0 || mat[key] > 1)) {
+      errors.push({ path: `${path}.${key}`, message: 'must be a number between 0 and 1' });
+    }
+  }
+}
+
+function checkPoints(points, path, errors) {
+  if (!Array.isArray(points) || points.length < 3) {
+    errors.push({ path, message: 'must be an array of at least 3 [x, y] points' });
+    return;
+  }
+  let bad = false;
+  points.forEach((p, i) => {
+    if (!Array.isArray(p) || p.length !== 2 || !p.every(isFiniteNumber)) {
+      errors.push({ path: `${path}[${i}]`, message: 'must be an [x, y] pair of finite numbers' });
+      bad = true;
+    }
+  });
+  if (bad) return;
+  for (let i = 0; i < points.length; i++) {
+    const [ax, ay] = points[i];
+    const [bx, by] = points[(i + 1) % points.length];
+    if (ax === bx && ay === by) {
+      errors.push({ path: `${path}[${i}]`, message: 'consecutive points must not be identical' });
+      return;
+    }
+  }
+  let area = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [x0, y0] = points[i];
+    const [x1, y1] = points[(i + 1) % points.length];
+    area += x0 * y1 - x1 * y0;
+  }
+  if (area === 0) {
+    errors.push({ path, message: 'polygon must enclose a non-zero area' });
+    return;
+  }
+  const n = points.length;
+  // spikes: an edge that exactly reverses along its predecessor
+  for (let i = 0; i < n; i++) {
+    const prev = points[(i + n - 1) % n];
+    const curr = points[i];
+    const next = points[(i + 1) % n];
+    const cross = (curr[0] - prev[0]) * (next[1] - curr[1]) - (curr[1] - prev[1]) * (next[0] - curr[0]);
+    const dot = (curr[0] - prev[0]) * (next[0] - curr[0]) + (curr[1] - prev[1]) * (next[1] - curr[1]);
+    if (cross === 0 && dot < 0) {
+      errors.push({ path: `${path}[${i}]`, message: 'polygon must be simple: the boundary reverses onto itself here' });
+      return;
+    }
+  }
+  // simplicity: no two non-adjacent edges may intersect or touch
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (j === i + 1 || (i === 0 && j === n - 1)) continue; // adjacent edges share a vertex by design
+      if (segmentsIntersect(points[i], points[(i + 1) % n], points[j], points[(j + 1) % n])) {
+        errors.push({ path, message: `polygon must be simple: edge ${i} intersects edge ${j}` });
+        return;
+      }
+    }
+  }
+}
+
+function orient(a, b, c) {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+
+function onSegment(a, b, p) {
+  return (
+    Math.min(a[0], b[0]) <= p[0] && p[0] <= Math.max(a[0], b[0]) &&
+    Math.min(a[1], b[1]) <= p[1] && p[1] <= Math.max(a[1], b[1])
+  );
+}
+
+function segmentsIntersect(p1, p2, p3, p4) {
+  const d1 = orient(p3, p4, p1);
+  const d2 = orient(p3, p4, p2);
+  const d3 = orient(p1, p2, p3);
+  const d4 = orient(p1, p2, p4);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+  if (d1 === 0 && onSegment(p3, p4, p1)) return true;
+  if (d2 === 0 && onSegment(p3, p4, p2)) return true;
+  if (d3 === 0 && onSegment(p1, p2, p3)) return true;
+  if (d4 === 0 && onSegment(p1, p2, p4)) return true;
+  return false;
+}

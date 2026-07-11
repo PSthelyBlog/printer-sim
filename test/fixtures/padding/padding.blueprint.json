@@ -1,0 +1,8 @@
+{
+  "blueprint": 1,
+  "name": "padding",
+  "parts": [
+    { "type": "polygon", "name": "tri", "points": [[0, 0], [1, 0], [0.5, 1]] },
+    { "type": "box", "name": "block", "size": [1, 1, 1], "translate": [2, 0, 0] }
+  ]
+}

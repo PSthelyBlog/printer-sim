@@ -1,0 +1,284 @@
+// Oracles for scripts/lib/validate.mjs — every rejection clause of the
+// contract that lives at the format layer: C2 (unknown field / wrong type /
+// out of range rejected), C3 (JSON path named), C4 (zero-or-negative
+// dimensions rejected, never clamped), C17 (null means absent).
+
+import { describe, it, expect } from 'vitest';
+import fc from 'fast-check';
+import { validateBlueprint, normalize, PART_TYPES } from '../scripts/lib/validate.mjs';
+
+const valid = (parts) => ({ blueprint: 1, name: 'model', parts });
+const boxPart = (over = {}) => ({ type: 'box', name: 'b', size: [1, 2, 3], ...over });
+
+function expectError(doc, path, messageRe) {
+  const { ok, errors } = validateBlueprint(doc);
+  expect(ok).toBe(false);
+  const hit = errors.find((e) => e.path === path);
+  expect(hit, `expected an error at ${path}; got ${JSON.stringify(errors)}`).toBeDefined();
+  if (messageRe) expect(hit.message).toMatch(messageRe);
+}
+
+describe('valid blueprints pass', () => {
+  it('accepts every part type', () => {
+    const doc = valid([
+      boxPart(),
+      { type: 'sphere', name: 's', radius: 1 },
+      { type: 'cylinder', name: 'cy', radius: 1, height: 2 },
+      { type: 'cone', name: 'co', radius: 1, height: 2 },
+      { type: 'torus', name: 't', radius: 2, tube: 0.5 },
+      { type: 'plane', name: 'pl', size: [1, 1] },
+      { type: 'polygon', name: 'po', points: [[0, 0], [1, 0], [0, 1]] },
+      { type: 'circle', name: 'ci', radius: 1 },
+      { type: 'roundedRect', name: 'rr', size: [2, 1], cornerRadius: 0.25 },
+      { type: 'group', name: 'g', children: [boxPart({ name: 'inner' })] },
+      { type: 'ref', name: 'r', file: 'wheel.blueprint.json' },
+    ]);
+    const res = validateBlueprint(doc);
+    expect(res.errors).toEqual([]);
+    expect(res.ok).toBe(true);
+  });
+
+  it('accepts every documented optional field (kills allowed-list drift)', () => {
+    const res = validateBlueprint({
+      blueprint: 1,
+      name: 'full',
+      unit: 'meter',
+      parts: [
+        { type: 'sphere', name: 's', radius: 1, widthSegments: 8, heightSegments: 4 },
+        { type: 'cylinder', name: 'cy', radius: 1, height: 2, radialSegments: 12 },
+        { type: 'cone', name: 'co', radius: 1, height: 2, radialSegments: 12 },
+        { type: 'torus', name: 't', radius: 2, tube: 0.5, radialSegments: 8, tubularSegments: 16 },
+        { type: 'polygon', name: 'po', points: [[0, 0], [1, 0], [0, 1]], extrude: 0.5 },
+        { type: 'circle', name: 'ci', radius: 1, segments: 12, extrude: 0.2 },
+        { type: 'roundedRect', name: 'rr', size: [2, 1], cornerRadius: 0.25, cornerSegments: 4, extrude: 0.1 },
+      ],
+    });
+    expect(res.errors).toEqual([]);
+  });
+
+  it('accepts transforms and materials in range', () => {
+    const res = validateBlueprint(valid([boxPart({
+      translate: [1, -2, 3.5],
+      rotate: [0, 45, -90],
+      scale: [1, 2, 0.5],
+      material: { color: '#4488ff', metalness: 0.5, roughness: 1, opacity: 0.25 },
+    })]));
+    expect(res.errors).toEqual([]);
+  });
+});
+
+describe('rejections name the JSON path and constraint (C2, C3)', () => {
+  // @clause C2, C3
+  it('unknown root field', () => {
+    expectError({ ...valid([boxPart()]), extra: 1 }, 'extra', /unknown field/);
+  });
+
+  // @clause C2, C3
+  it('unknown part field points at parts[i].<field>', () => {
+    expectError(valid([boxPart(), boxPart({ name: 'b2', sise: [1, 1, 1] })]), 'parts[1].sise', /unknown field/);
+  });
+
+  // @clause C2, C3
+  it('unknown part type lists the allowed ones', () => {
+    expectError(valid([{ type: 'teapot', name: 'x' }]), 'parts[0].type', new RegExp(PART_TYPES.join(', ')));
+  });
+
+  it('wrong version, missing name, empty parts', () => {
+    expectError({ blueprint: 2, name: 'm', parts: [boxPart()] }, 'blueprint');
+    expectError({ blueprint: 1, name: '', parts: [boxPart()] }, 'name');
+    expectError({ blueprint: 1, name: 'm', parts: [] }, 'parts');
+  });
+
+  it('non-object blueprints and parts are rejected, not crashed on', () => {
+    for (const doc of [null, 42, 'blueprint', [1, 2]]) {
+      const { ok, errors } = validateBlueprint(doc);
+      expect(ok).toBe(false);
+      expect(errors).toEqual([{ path: '$', message: 'blueprint must be a JSON object' }]);
+    }
+    expectError(valid(['not-a-part']), 'parts[0]', /must be a JSON object/);
+    expectError(valid([[]]), 'parts[0]', /must be a JSON object/);
+  });
+
+  it('unknown unit is rejected; "meter" is the only unit in v1', () => {
+    expectError({ ...valid([boxPart()]), unit: 'feet' }, 'unit', /"meter"/);
+    expect(validateBlueprint({ ...valid([boxPart()]), unit: 'meter' }).errors).toEqual([]);
+  });
+
+  it('group children must be a non-empty array; ref file must be a non-empty string', () => {
+    expectError(valid([{ type: 'group', name: 'g', children: 'nope' }]), 'parts[0].children', /non-empty array/);
+    expectError(valid([{ type: 'group', name: 'g', children: [] }]), 'parts[0].children', /non-empty array/);
+    expectError(valid([{ type: 'ref', name: 'r', file: '' }]), 'parts[0].file', /non-empty string/);
+    expectError(valid([{ type: 'ref', name: 'r' }]), 'parts[0].file');
+  });
+
+  it('transform vectors must have exactly 3 finite numbers', () => {
+    expectError(valid([boxPart({ translate: [1, 2] })]), 'parts[0].translate', /array of 3 numbers/);
+    expectError(valid([boxPart({ rotate: 'north' })]), 'parts[0].rotate', /array of 3 numbers/);
+    expectError(valid([boxPart({ size: { w: 1 } })]), 'parts[0].size', /array of 3 numbers/);
+  });
+
+  it('nested group children get full paths', () => {
+    const doc = valid([{
+      type: 'group', name: 'g',
+      children: [{ type: 'group', name: 'g2', children: [boxPart({ size: [1, 1, 'x'] })] }],
+    }]);
+    expectError(doc, 'parts[0].children[0].children[0].size[2]', /finite number greater than 0/);
+  });
+
+  it('material constraints: color format and 0..1 ranges, both ends', () => {
+    expectError(valid([boxPart({ material: { color: 'red' } })]), 'parts[0].material.color', /hex color/);
+    expectError(valid([boxPart({ material: { opacity: 1.5 } })]), 'parts[0].material.opacity', /between 0 and 1/);
+    expectError(valid([boxPart({ material: { metalness: -0.1 } })]), 'parts[0].material.metalness', /between 0 and 1/);
+    expectError(valid([boxPart({ material: { roughness: -1 } })]), 'parts[0].material.roughness', /between 0 and 1/);
+    expectError(valid([boxPart({ material: { shiny: 1 } })]), 'parts[0].material.shiny', /unknown field/);
+    expectError(valid([boxPart({ material: 'shiny' })]), 'parts[0].material', /must be an object/);
+    // exact boundaries are legal
+    expect(validateBlueprint(valid([boxPart({ material: { metalness: 0, roughness: 1, opacity: 0 } })])).errors).toEqual([]);
+  });
+
+  it('collects every error, not just the first — each at its own path', () => {
+    const { errors } = validateBlueprint(valid([
+      boxPart({ size: [0, 1, 1] }),
+      { type: 'sphere', name: '' },
+    ]));
+    const paths = errors.map((e) => e.path);
+    expect(paths).toContain('parts[0].size[0]');
+    expect(paths).toContain('parts[1].name');
+    expect(paths).toContain('parts[1].radius');
+  });
+
+  // Property: injecting one unknown key into a valid part is always caught
+  // at exactly that part's path.
+  it('any unknown key on any part is rejected at its own path', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 2 }),
+        fc.stringMatching(/^[a-z]{3,10}$/),
+        (idx, key) => {
+          const parts = [boxPart({ name: 'a' }), boxPart({ name: 'b' }), boxPart({ name: 'c' })];
+          fc.pre(!['type', 'name', 'translate', 'rotate', 'scale', 'material', 'size'].includes(key));
+          parts[idx] = { ...parts[idx], [key]: 1 };
+          const { ok, errors } = validateBlueprint(valid(parts));
+          expect(ok).toBe(false);
+          expect(errors.some((e) => e.path === `parts[${idx}].${key}`)).toBe(true);
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+});
+
+describe('dimensions must be > 0 — rejected, never clamped (C4)', () => {
+  // @clause C4
+  it('zero and negative dimensions are rejected at their exact path', () => {
+    expectError(valid([boxPart({ size: [1, 0, 1] })]), 'parts[0].size[1]', /greater than 0/);
+    expectError(valid([{ type: 'cylinder', name: 'c', radius: -1, height: 1 }]), 'parts[0].radius', /greater than 0/);
+    expectError(valid([{ type: 'sphere', name: 's', radius: 0 }]), 'parts[0].radius', /greater than 0/);
+    expectError(valid([boxPart({ scale: [1, 0, 1] })]), 'parts[0].scale[1]', /greater than 0/);
+    expectError(valid([{ type: 'circle', name: 'ci', radius: 1, extrude: 0 }]), 'parts[0].extrude', /greater than 0/);
+  });
+
+  // @clause C4
+  it('any non-positive value in any box size slot is rejected', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 2 }),
+        fc.oneof(fc.constant(0), fc.integer({ min: -1000, max: -1 }).map((v) => v / 10)),
+        (slot, bad) => {
+          const size = [1, 1, 1];
+          size[slot] = bad;
+          const { ok, errors } = validateBlueprint(valid([boxPart({ size })]));
+          expect(ok).toBe(false);
+          expect(errors.some((e) => e.path === `parts[0].size[${slot}]`)).toBe(true);
+        },
+      ),
+      { numRuns: 60 },
+    );
+  });
+
+  it('non-finite numbers are rejected (NaN, Infinity)', () => {
+    expectError(valid([boxPart({ size: [1, Infinity, 1] })]), 'parts[0].size[1]');
+    expectError(valid([boxPart({ translate: [NaN, 0, 0] })]), 'parts[0].translate[0]');
+  });
+
+  it('segment counts out of range are rejected', () => {
+    expectError(valid([{ type: 'sphere', name: 's', radius: 1, widthSegments: 2 }]), 'parts[0].widthSegments', /between 3 and 256/);
+    expectError(valid([{ type: 'sphere', name: 's', radius: 1, widthSegments: 2.5 }]), 'parts[0].widthSegments');
+  });
+
+  it('roundedRect corner radius larger than half the smaller side is rejected', () => {
+    expectError(
+      valid([{ type: 'roundedRect', name: 'r', size: [2, 1], cornerRadius: 0.6 }]),
+      'parts[0].cornerRadius',
+      /half of the smaller side/,
+    );
+  });
+
+  it('material on group or ref parts is rejected, never a silent no-op', () => {
+    expectError(
+      valid([{ type: 'group', name: 'g', material: { color: '#ff0000' }, children: [boxPart()] }]),
+      'parts[0].material',
+      /unknown field for type "group"/,
+    );
+    expectError(
+      valid([{ type: 'ref', name: 'r', file: 'w.json', material: { color: '#ff0000' } }]),
+      'parts[0].material',
+      /unknown field for type "ref"/,
+    );
+  });
+
+  it('self-intersecting polygons are rejected, not silently mis-printed', () => {
+    // edges (5,1)-(2,4) and (6,2)-(0,0) cross at (4.5, 1.5); shoelace area is nonzero
+    expectError(
+      valid([{ type: 'polygon', name: 'p', points: [[0, 0], [5, 1], [2, 4], [6, 2]] }]),
+      'parts[0].points',
+      /must be simple: edge \d+ intersects edge \d+/,
+    );
+    // a spike: the boundary walks out to (2,0) and exactly back over itself
+    expectError(
+      valid([{ type: 'polygon', name: 'p', points: [[0, 0], [2, 0], [1, 0], [1, 1]] }]),
+      'parts[0].points[1]',
+      /reverses onto itself/,
+    );
+    // a pinch: vertex (2,0) lies exactly ON edge 0 mid-span — touching
+    // counts as non-simple too
+    expectError(
+      valid([{ type: 'polygon', name: 'p', points: [[0, 0], [4, 0], [4, 4], [2, 0], [1, 2]] }]),
+      'parts[0].points',
+      /must be simple: edge 0 intersects edge 2/,
+    );
+    // concave but simple stays legal (the showcase arrow shape)
+    expect(validateBlueprint(valid([
+      { type: 'polygon', name: 'arrow', points: [[0, 0.5], [-0.4, -0.3], [0, -0.1], [0.4, -0.3]] },
+    ])).errors).toEqual([]);
+  });
+
+  it('degenerate polygons are rejected: too few points, repeated points, zero area', () => {
+    expectError(valid([{ type: 'polygon', name: 'p', points: [[0, 0], [1, 1]] }]), 'parts[0].points');
+    expectError(valid([{ type: 'polygon', name: 'p', points: [[0, 0], [0, 0], [1, 1]] }]), 'parts[0].points[0]', /identical/);
+    expectError(valid([{ type: 'polygon', name: 'p', points: [[0, 0], [1, 1], [2, 2]] }]), 'parts[0].points', /non-zero area/);
+  });
+});
+
+describe('explicit null means absent (C17)', () => {
+  // @clause C17
+  it('null optional fields validate exactly like omitted ones', () => {
+    const withNulls = valid([boxPart({ material: null, translate: null, rotate: null })]);
+    const res = validateBlueprint(withNulls);
+    expect(res.errors).toEqual([]);
+    expect(res.doc.parts[0]).toEqual(boxPart());
+  });
+
+  // @clause C17
+  it('null required fields are rejected as missing, same as omission', () => {
+    const omitted = validateBlueprint(valid([{ type: 'sphere', name: 's' }]));
+    const nulled = validateBlueprint(valid([{ type: 'sphere', name: 's', radius: null }]));
+    expect(omitted.ok).toBe(false);
+    expect(nulled.ok).toBe(false);
+    expect(nulled.errors).toEqual(omitted.errors);
+  });
+
+  it('normalize strips nulls recursively but keeps array elements', () => {
+    expect(normalize({ a: null, b: { c: null, d: 1 }, e: [1, null] })).toEqual({ b: { d: 1 }, e: [1, null] });
+  });
+});

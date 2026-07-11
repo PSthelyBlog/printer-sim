@@ -26,7 +26,9 @@ export function hexToLinearRgb(hex) {
   return [1, 3, 5].map((i) => srgbChannelToLinear(parseInt(hex.slice(i, i + 2), 16) / 255));
 }
 
-export function buildGltf(root, { generator = 'printer-sim' } = {}) {
+// Assembles the scene JSON and its concatenated binary buffer, leaving the
+// buffer's container to the caller (.gltf embeds it, .glb chunks it).
+export function assembleGltf(root, { generator = 'printer-sim' } = {}) {
   const nodes = [];
   const meshes = [];
   const materials = [];
@@ -151,7 +153,11 @@ export function buildGltf(root, { generator = 'printer-sim' } = {}) {
   stats.nodes = nodes.length;
 
   const buffer = Buffer.concat(chunks);
-  const gltf = {
+  // The glTF JSON with everything but the buffer's storage decided. The
+  // buffer entry is filled in per container: base64 data URI for .gltf,
+  // or a uri-less length for the .glb BIN chunk. Isolating buffer packing
+  // here (per ADR-001/ADR-003) is what lets .glb reuse this assembly.
+  const scene = {
     asset: { version: '2.0', generator },
     scene: 0,
     scenes: [{ name: root.name, nodes: [0] }],
@@ -160,6 +166,15 @@ export function buildGltf(root, { generator = 'printer-sim' } = {}) {
     materials,
     accessors,
     bufferViews,
+  };
+  return { scene, buffer, stats };
+}
+
+// .gltf: one self-contained JSON with the buffer base64-embedded (C11, C1).
+export function buildGltf(root, options = {}) {
+  const { scene, buffer, stats } = assembleGltf(root, options);
+  const gltf = {
+    ...scene,
     buffers: [
       {
         byteLength: buffer.length,

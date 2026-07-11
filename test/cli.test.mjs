@@ -268,6 +268,81 @@ describe('--preview (C27, C29)', () => {
   });
 });
 
+describe('.glb binary output (C46, C49)', () => {
+  // @clause C46
+  it('-o .glb writes a binary file whose first four bytes are the glTF magic', () => {
+    const bpPath = write('bin.blueprint.json', valid);
+    const out = join(dir, 'bin.glb');
+    const res = print(bpPath, '-o', out);
+    expect(res.status, res.stderr).toBe(0);
+    const bytes = readFileSync(out);
+    expect(bytes.toString('ascii', 0, 4)).toBe('glTF');
+    expect(bytes.readUInt32LE(8)).toBe(bytes.length); // header length == file size
+  });
+
+  // @clause C46
+  it('an unsupported extension still lists .glb among the supported formats', () => {
+    const bpPath = write('bin2.blueprint.json', valid);
+    const res = print(bpPath, '-o', join(dir, 'model.png'));
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/\.gltf.*\.glb.*\.obj.*\.svg/);
+  });
+
+  // @clause C49
+  it('--preview with .glb output is a rejection (glTF-only)', () => {
+    const bpPath = write('bin3.blueprint.json', valid);
+    const out = join(dir, 'bin3.glb');
+    const res = print(bpPath, '-o', out, '--preview');
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/--preview is only available for glTF output, not \.glb/);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  // @clause C48
+  it('printing the same blueprint to .glb twice is byte-identical', () => {
+    const bpPath = write('bindet.blueprint.json', valid);
+    const o1 = join(dir, 'bd1.glb');
+    const o2 = join(dir, 'bd2.glb');
+    expect(print(bpPath, '-o', o1).status).toBe(0);
+    expect(print(bpPath, '-o', o2).status).toBe(0);
+    expect(readFileSync(o1).equals(readFileSync(o2))).toBe(true);
+  });
+});
+
+describe('array modifiers end-to-end (C37, C42)', () => {
+  // @clause C37, C42
+  it('a radial array prints a gear whose teeth are all addressable', () => {
+    const gear = {
+      blueprint: 1, name: 'gear', params: { teeth: 8 },
+      parts: [
+        { type: 'cylinder', name: 'hub', radius: 0.8, height: 0.3 },
+        { type: 'array', name: 'ring', mode: 'radial', count: 'teeth', radius: 1, axis: 'y',
+          child: { type: 'box', name: 'tooth', size: [0.2, 0.3, 0.3] } },
+      ],
+    };
+    const bpPath = write('gear.blueprint.json', gear);
+    const out = join(dir, 'gear.gltf');
+    const res = print(bpPath, '-o', out);
+    expect(res.status, res.stderr).toBe(0);
+    const gltf = JSON.parse(readFileSync(out, 'utf8'));
+    const names = gltf.nodes.map((n) => n.name);
+    for (let i = 0; i < 8; i++) expect(names).toContain(`tooth_${i}`);
+    expect(names).toContain('hub');
+  });
+
+  // @clause C33 (param drives the tooth count from the CLI)
+  it('--param changes the array count', () => {
+    const bpPath = write('gear2.blueprint.json', {
+      blueprint: 1, name: 'gear', params: { teeth: 8 },
+      parts: [{ type: 'array', name: 'ring', mode: 'radial', count: 'teeth', radius: 1, child: { type: 'box', name: 'tooth', size: [0.2, 0.3, 0.3] } }],
+    });
+    const res = print(bpPath, '-o', join(dir, 'gear2.gltf'), '--param', 'teeth=16');
+    expect(res.status).toBe(0);
+    const names = JSON.parse(readFileSync(join(dir, 'gear2.gltf'), 'utf8')).nodes.map((n) => n.name);
+    expect(names.filter((n) => /^tooth_\d+$/.test(n)).length).toBe(16);
+  });
+});
+
 describe('golden master (C1 across code changes)', () => {
   // @clause C1, C16
   it('the committed fixture prints byte-identically to the committed golden', () => {

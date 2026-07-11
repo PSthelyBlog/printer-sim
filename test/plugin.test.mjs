@@ -82,4 +82,15 @@ describe('documented conventions (C19)', () => {
       expect(cmd, `command missing ${marker}`).toContain(marker);
     }
   });
+
+  // @clause C37, C46 — the v0.3.0 surfaces must be taught too
+  it('skill and command document arrays and .glb', () => {
+    const skill = read('skills/blueprint-authoring/SKILL.md');
+    for (const marker of ['array', 'linear', 'grid', 'radial', 'orient', '.glb']) {
+      expect(skill, `skill missing ${marker}`).toContain(marker);
+    }
+    const cmd = read('commands/print.md');
+    expect(cmd).toContain('array');
+    expect(cmd).toContain('.glb');
+  });
 });

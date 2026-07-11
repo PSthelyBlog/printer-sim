@@ -41,15 +41,18 @@ needed — the engine has zero runtime dependencies.
 |---|---|
 | `/print <description>` | command: request → blueprint(s) → printed asset → integration snippet |
 | `blueprint-authoring` skill | teaches Claude the format, conventions, and workflow |
-| `scripts/print.mjs` | the printer CLI: `node scripts/print.mjs <blueprint> [-o out.gltf\|.obj\|.svg] [--param name=value]... [--preview]` |
+| `scripts/print.mjs` | the printer CLI: `node scripts/print.mjs <blueprint> [-o out.gltf\|.glb\|.obj\|.svg] [--param name=value]... [--preview]` |
 | `scripts/lib/` | the engine: params → validate → compose → tessellate → export |
 
-Output formats follow the output extension: **glTF 2.0** (default), **OBJ**
-(geometry-only, world-space baked), **SVG** (flat 2D blueprints; +y renders
-up). `--preview` also writes a double-clickable HTML viewer with the model
-embedded. Blueprints can declare `"params"` with numeric defaults and use
-arithmetic expressions (`"height * 0.9"`) in any numeric field — override per
-print with `--param height=3`, or per sub-model instance via `ref` params.
+Output formats follow the output extension: **glTF 2.0** (default), **GLB**
+(binary glTF), **OBJ** (geometry-only, world-space baked), **SVG** (flat 2D
+blueprints; +y renders up). `--preview` also writes a double-clickable HTML
+viewer with the model embedded. Blueprints can declare `"params"` with
+numeric defaults and use arithmetic expressions (`"height * 0.9"`) in any
+numeric field — override per print with `--param height=3`, or per sub-model
+instance via `ref` params. Repeat a part with an **`array`** modifier —
+`linear`, `grid`, or `radial` (gear teeth, fences, bolt circles) — one edit
+scales the count.
 
 ## Blueprint at a glance
 
@@ -65,7 +68,7 @@ print with `--param height=3`, or per sub-model instance via `ref` params.
 ```
 
 Primitives: `box, sphere, cylinder, cone, torus, plane` · 2D (flat or
-extruded): `polygon, circle, roundedRect` · structure: `group, ref`.
+extruded): `polygon, circle, roundedRect` · structure: `group, ref, array`.
 Conventions: meters, +Y up, degrees, XYZ rotation order — all matching
 Three.js defaults. Full reference: `skills/blueprint-authoring/SKILL.md`.
 
@@ -73,7 +76,7 @@ Three.js defaults. Full reference: `skills/blueprint-authoring/SKILL.md`.
 
 ```bash
 npm install        # dev-only deps (vitest, fast-check, Stryker, three for tests)
-npm test           # 195 oracles: analytic geometry, differential-vs-Three.js,
+npm test           # 252 oracles: analytic geometry, differential-vs-Three.js,
                    # property-based, golden masters, GLTFLoader integration
 npm run mutation   # StrykerJS over scripts/lib — the falsifiability gate
 ```
@@ -81,9 +84,9 @@ npm run mutation   # StrykerJS over scripts/lib — the falsifiability gate
 The engine itself has **zero runtime dependencies**; `three` is used only in
 tests as the independent oracle. Development followed an intent-contract
 workflow: every behavioral promise (byte-determinism, path-precise
-rejections, name-preserving scene graphs, cycle detection, …) is enforced by
-a `@clause`-tagged test, and the suite is held falsifiable by mutation
-testing (score ≥ 80 gate).
+rejections, name-preserving scene graphs, cycle detection, array expansion
+bounds, …) is enforced by a `@clause`-tagged test, and the suite is held
+falsifiable by mutation testing (score ≥ 80 gate).
 
 ## License
 

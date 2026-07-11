@@ -282,8 +282,9 @@ describe('substituteParams', () => {
 describe('field-table consistency with validate.mjs', () => {
   it('every numeric field the validator knows is covered by the substitution walk', () => {
     // fields that are not numeric positions: structure, strings, and points
-    // (points has its own dedicated walk)
-    const nonNumeric = ['children', 'file', 'params', 'points'];
+    // (points has its own dedicated walk); array's mode/child/axis are
+    // string/part fields and orient is a boolean — none are expressions
+    const nonNumeric = ['children', 'file', 'params', 'points', 'mode', 'child', 'axis', 'orient'];
     const validatorNumeric = new Set(
       Object.values(TYPE_FIELDS).flat().filter((f) => !nonNumeric.includes(f)),
     );

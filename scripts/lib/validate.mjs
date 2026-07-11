@@ -7,8 +7,11 @@ export { TYPE_FIELDS };
 
 export const PART_TYPES = [
   'box', 'sphere', 'cylinder', 'cone', 'torus', 'plane',
-  'polygon', 'circle', 'roundedRect', 'group', 'ref',
+  'polygon', 'circle', 'roundedRect', 'group', 'ref', 'array',
 ];
+
+export const ARRAY_MODES = ['linear', 'grid', 'radial'];
+const AXES = ['x', 'y', 'z'];
 
 const COMMON_FIELDS = ['type', 'name', 'translate', 'rotate', 'scale'];
 
@@ -28,6 +31,7 @@ const TYPE_FIELDS = {
   roundedRect: ['size', 'cornerRadius', 'cornerSegments', 'extrude'],
   group: ['children'],
   ref: ['file', 'params'],
+  array: ['mode', 'child', 'count', 'offset', 'counts', 'spacing', 'radius', 'axis', 'angle', 'orient'],
 };
 
 // C17: a property explicitly set to null is treated as absent.
@@ -175,7 +179,73 @@ function validatePart(part, path, errors) {
         }
       }
       break;
+    case 'array':
+      validateArray(part, path, errors);
+      break;
   }
+}
+
+// C37–C45: an array repeats its child; per-mode fields are validated with
+// path-precise errors. count/counts are integers >= 1 (C43).
+function validateArray(part, path, errors) {
+  if (typeof part.mode !== 'string' || !ARRAY_MODES.includes(part.mode)) {
+    errors.push({ path: `${path}.mode`, message: `must be one of: ${ARRAY_MODES.join(', ')}` });
+  }
+  if (part.child === undefined) {
+    errors.push({ path: `${path}.child`, message: 'required field is missing (the part to repeat)' });
+  } else {
+    validatePart(part.child, `${path}.child`, errors);
+  }
+  switch (part.mode) {
+    case 'linear':
+      checkCount(part.count, `${path}.count`, errors);
+      checkVec3(part.offset, `${path}.offset`, errors, {});
+      if (part.offset === undefined) errors.push({ path: `${path}.offset`, message: 'required field is missing' });
+      break;
+    case 'grid':
+      checkCountVec(part.counts, `${path}.counts`, errors);
+      checkVec3(part.spacing, `${path}.spacing`, errors, {});
+      if (part.spacing === undefined) errors.push({ path: `${path}.spacing`, message: 'required field is missing' });
+      break;
+    case 'radial':
+      checkCount(part.count, `${path}.count`, errors);
+      checkDimension(part.radius, `${path}.radius`, errors, true);
+      if (part.axis !== undefined && !AXES.includes(part.axis)) {
+        errors.push({ path: `${path}.axis`, message: 'must be one of: x, y, z' });
+      }
+      if (part.angle !== undefined) checkDimension(part.angle, `${path}.angle`, errors, true);
+      if (part.orient !== undefined && typeof part.orient !== 'boolean') {
+        errors.push({ path: `${path}.orient`, message: 'must be true or false' });
+      }
+      break;
+  }
+}
+
+// C43: a repetition count is an integer >= 1.
+function checkCount(value, path, errors) {
+  if (value === undefined) {
+    errors.push({ path, message: 'required field is missing' });
+    return;
+  }
+  if (!Number.isInteger(value) || value < 1) {
+    errors.push({ path, message: 'must be an integer greater than or equal to 1' });
+  }
+}
+
+function checkCountVec(value, path, errors) {
+  if (value === undefined) {
+    errors.push({ path, message: 'required field is missing' });
+    return;
+  }
+  if (!Array.isArray(value) || value.length !== 3) {
+    errors.push({ path, message: 'must be an array of 3 integer counts' });
+    return;
+  }
+  value.forEach((v, i) => {
+    if (!Number.isInteger(v) || v < 1) {
+      errors.push({ path: `${path}[${i}]`, message: 'must be an integer greater than or equal to 1' });
+    }
+  });
 }
 
 // Required scalar dimensions per type (everything listed here must be present).

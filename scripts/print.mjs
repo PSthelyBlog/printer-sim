@@ -9,11 +9,12 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { composeScene } from './lib/compose.mjs';
 import { buildGltf } from './lib/gltf.mjs';
+import { buildGlb } from './lib/glb.mjs';
 import { buildObj } from './lib/obj.mjs';
 import { buildSvg } from './lib/svg.mjs';
 import { buildPreview } from './lib/preview.mjs';
 
-const usage = 'usage: node print.mjs <blueprint.json> [-o <out.gltf|.obj|.svg>] [--param name=value]... [--preview]';
+const usage = 'usage: node print.mjs <blueprint.json> [-o <out.gltf|.glb|.obj|.svg>] [--param name=value]... [--preview]';
 const args = process.argv.slice(2);
 let input = null;
 let output = null;
@@ -44,10 +45,10 @@ if (argError !== null || !input) {
 }
 if (output === null) output = input.replace(/(\.blueprint)?\.json$/, '') + '.gltf';
 
-// C20: format follows the output extension
-const extMatch = /\.(gltf|obj|svg)$/.exec(output);
+// C20/C46: format follows the output extension
+const extMatch = /\.(gltf|glb|obj|svg)$/.exec(output);
 if (extMatch === null) {
-  console.error(`error: ${output}: $: unsupported output extension — use .gltf, .obj, or .svg`);
+  console.error(`error: ${output}: $: unsupported output extension — use .gltf, .glb, .obj, or .svg`);
   process.exit(1);
 }
 const format = extMatch[1];
@@ -84,6 +85,9 @@ try {
     printed = buildGltf(result.root);
     printed.content = printed.json;
     if (preview) previewHtml = buildPreview(printed.json, { title: result.root.name });
+  } else if (format === 'glb') {
+    printed = buildGlb(result.root);
+    printed.content = printed.buffer; // binary
   } else if (format === 'obj') {
     printed = buildObj(result.root);
     printed.content = printed.text;

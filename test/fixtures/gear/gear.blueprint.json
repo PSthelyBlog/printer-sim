@@ -1,0 +1,12 @@
+{
+  "blueprint": 1,
+  "name": "gear",
+  "params": { "teeth": 10, "r": 1 },
+  "parts": [
+    { "type": "cylinder", "name": "hub", "radius": "r * 0.85", "height": 0.3, "radialSegments": 24, "material": { "color": "#8899aa", "metalness": 1, "roughness": 0.35 } },
+    { "type": "array", "name": "teeth", "mode": "radial", "count": "teeth", "radius": "r", "axis": "y",
+      "child": { "type": "box", "name": "tooth", "size": [0.22, 0.3, 0.32], "material": { "color": "#aabbcc", "metalness": 1, "roughness": 0.35 } } },
+    { "type": "array", "name": "bolts", "mode": "radial", "count": 5, "radius": "r * 0.5", "axis": "y", "orient": false,
+      "child": { "type": "cylinder", "name": "bolt", "radius": 0.08, "height": 0.35, "material": { "color": "#556066" } } }
+  ]
+}

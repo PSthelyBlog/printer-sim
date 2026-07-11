@@ -18,12 +18,13 @@ blueprint and reprinting, never by editing the printed file.
 node "${CLAUDE_PLUGIN_ROOT}/scripts/print.mjs" <blueprint.json> [-o <output>] [--param name=value]... [--preview]
 ```
 
-The output format follows the output extension: `.gltf` (default), `.obj`
-(geometry-only Wavefront, world-space baked, for DCC/tooling interchange),
-or `.svg` (flat 2D blueprints only — any 3D or extruded part is a rejection
-naming it; blueprint +y renders up). `--preview` (glTF only) writes an extra
-`<output>.html` that renders the model with orbit controls when opened
-straight from disk — model embedded, Three.js from CDN.
+The output format follows the output extension: `.gltf` (default), `.glb`
+(binary glTF, single compact file), `.obj` (geometry-only Wavefront,
+world-space baked, for DCC/tooling interchange), or `.svg` (flat 2D
+blueprints only — any 3D or extruded part is a rejection naming it; blueprint
++y renders up). `--preview` (glTF only) writes an extra `<output>.html` that
+renders the model with orbit controls when opened straight from disk — model
+embedded, Three.js from CDN.
 
 Project convention: blueprints under `blueprints/<model>/`, printed assets
 under `assets/<model>/` (generated — safe to gitignore).
@@ -84,6 +85,7 @@ it is rejected). Parts without a material print visibly neutral gray.
 | `roundedRect` | `size: [w,h]`, `cornerRadius` | `cornerSegments` (8), `extrude` |
 | `group` | `children: [parts…]` | — transform applies to all children |
 | `ref` | `file` (path relative to this blueprint) | `params` — instances a sub-model, optionally with its own parameter values |
+| `array` | `mode`, `child` | repeats `child` — see below. Carries its own transform, applied above all copies |
 
 2D shapes print as flat meshes in the xy-plane at z=0 (double-sided);
 `extrude: <depth>` is the explicit opt-in that gives them depth, centered on
@@ -116,6 +118,33 @@ precedence). Use them so "make it taller" is a one-parameter edit:
 - Every constraint applies to the evaluated result: an expression yielding 0
   in a dimension is rejected at that field's path, like a literal 0.
 - Defaults are literals only; expressions live in part fields.
+
+### Repeating parts — the `array` modifier
+
+An `array` repeats one `child` part into many placed copies. Use it for gears,
+fences, staircases, bolt circles, grids — anything regular. Three modes:
+
+```json
+{ "type": "array", "name": "teeth", "mode": "radial", "count": 12, "radius": 1, "axis": "y",
+  "child": { "type": "box", "name": "tooth", "size": [0.2, 0.3, 0.3] } }
+```
+
+- **linear** — `count`, `offset: [dx,dy,dz]`. Copy *i* is at `i × offset`.
+- **grid** — `counts: [nx,ny,nz]`, `spacing: [sx,sy,sz]`. Every lattice point;
+  `nx·ny·nz` copies. A count of 1 on an axis collapses it.
+- **radial** — `count`, `radius`, `axis` (`x`/`y`/`z`, default `y`), `angle`
+  (degrees, default 360), `orient` (default true). Copies are spaced around
+  the axis; a full 360° array steps by `360/count` with no overlap. With
+  `orient` each copy faces outward (gear teeth); `orient: false` keeps its
+  orientation (a ring of upright posts).
+
+Each copy's names are the child's names suffixed with the 0-based copy index:
+a child `tooth` yields `tooth_0 … tooth_{count-1}`, all addressable in
+Three.js. `count` (and each grid axis count) must be an integer ≥ 1 — a
+count of 0, a radial `radius` of 0, or a missing `child` is a rejection. The
+`child` may be any part — a primitive, a `group`, a `ref`, or another
+`array` (nested arrays suffix twice: `leaf_2_1`). Counts and offsets can be
+parameters, so a gear's tooth count is one `--param`.
 
 ### Composing complex models
 

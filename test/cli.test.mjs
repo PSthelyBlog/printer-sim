@@ -156,6 +156,118 @@ describe('rejections: exit 1, path-precise stderr, no output file (C2, C3)', () 
   });
 });
 
+describe('output format follows the extension (C20)', () => {
+  // @clause C20
+  it('-o .obj prints OBJ, -o .svg prints SVG (flat blueprint)', () => {
+    const bp3d = write('fmt.blueprint.json', valid);
+    const objOut = join(dir, 'fmt.obj');
+    expect(print(bp3d, '-o', objOut).status).toBe(0);
+    expect(readFileSync(objOut, 'utf8').startsWith('# printer-sim OBJ export')).toBe(true);
+
+    const bp2d = write('flat.blueprint.json', {
+      blueprint: 1, name: 'flat',
+      parts: [{ type: 'circle', name: 'c', radius: 1 }],
+    });
+    const svgOut = join(dir, 'flat.svg');
+    expect(print(bp2d, '-o', svgOut).status).toBe(0);
+    expect(readFileSync(svgOut, 'utf8').startsWith('<svg xmlns=')).toBe(true);
+  });
+
+  // @clause C20
+  it('an unsupported extension is a rejection naming it and the supported three', () => {
+    const bpPath = write('fmt2.blueprint.json', valid);
+    const res = print(bpPath, '-o', join(dir, 'model.png'));
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/unsupported output extension.*\.gltf.*\.obj.*\.svg/);
+    expect(existsSync(join(dir, 'model.png'))).toBe(false);
+  });
+
+  // @clause C24
+  it('SVG output of a 3D blueprint is a rejection naming the offending parts', () => {
+    const bpPath = write('fmt3.blueprint.json', valid);
+    const res = print(bpPath, '-o', join(dir, 'fmt3.svg'));
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/part "body".*only flat 2D/);
+    expect(existsSync(join(dir, 'fmt3.svg'))).toBe(false);
+  });
+});
+
+describe('parameters at the CLI (C33)', () => {
+  const tower = {
+    blueprint: 1, name: 'tower',
+    params: { height: 2 },
+    parts: [{ type: 'cylinder', name: 'shaft', radius: 0.3, height: 'height', translate: [0, 'height / 2', 0] }],
+  };
+
+  // @clause C33
+  it('--param overrides the default before evaluation', () => {
+    const bpPath = write('tower.blueprint.json', tower);
+    const defOut = join(dir, 'tower-default.gltf');
+    const tallOut = join(dir, 'tower-tall.gltf');
+    expect(print(bpPath, '-o', defOut).status).toBe(0);
+    expect(print(bpPath, '-o', tallOut, '--param', 'height=3').status).toBe(0);
+    const translation = (p) => JSON.parse(readFileSync(p, 'utf8')).nodes.find((n) => n.name === 'shaft').translation;
+    expect(translation(defOut)).toEqual([0, 1, 0]);
+    expect(translation(tallOut)).toEqual([0, 1.5, 0]);
+  });
+
+  // @clause C33
+  it('overriding an undeclared parameter is a rejection', () => {
+    const bpPath = write('tower2.blueprint.json', tower);
+    const out = join(dir, 'tower2.gltf');
+    const res = print(bpPath, '-o', out, '--param', 'width=3');
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/undeclared parameter "width"/);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it('malformed --param values are usage errors', () => {
+    const bpPath = write('tower3.blueprint.json', tower);
+    for (const bad of ['height', 'height=abc', '=2', 'height=2+1']) {
+      const res = print(bpPath, '--param', bad);
+      expect(res.status, bad).toBe(1);
+      expect(res.stderr, bad).toMatch(/--param expects name=number/);
+    }
+  });
+
+  // @clause C32
+  it('an expression evaluating to a bad dimension is rejected like a literal, same path', () => {
+    const bpPath = write('zeroexpr.blueprint.json', {
+      blueprint: 1, name: 'z', params: { h: 1 },
+      parts: [{ type: 'cylinder', name: 'c', radius: 0.3, height: 'h - 1' }],
+    });
+    const res = print(bpPath, '-o', join(dir, 'zeroexpr.gltf'));
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/parts\[0\]\.height.*greater than 0/);
+  });
+});
+
+describe('--preview (C27, C29)', () => {
+  // @clause C27, C29
+  it('writes exactly one extra HTML embedding the printed bytes; the asset is unchanged', () => {
+    const bpPath = write('prev.blueprint.json', valid);
+    const plain = join(dir, 'prev-plain.gltf');
+    const withPrev = join(dir, 'prev.gltf');
+    expect(print(bpPath, '-o', plain).status).toBe(0);
+    const res = print(bpPath, '-o', withPrev, '--preview');
+    expect(res.status).toBe(0);
+    const htmlPath = join(dir, 'prev.html');
+    expect(existsSync(htmlPath)).toBe(true);
+    const gltfBytes = readFileSync(withPrev, 'utf8');
+    expect(gltfBytes).toBe(readFileSync(plain, 'utf8')); // C29: asset bytes unchanged
+    expect(readFileSync(htmlPath, 'utf8')).toContain(gltfBytes.trimEnd());
+  });
+
+  // @clause C29
+  it('--preview with a non-glTF output is a rejection', () => {
+    const bpPath = write('prev2.blueprint.json', valid);
+    const res = print(bpPath, '-o', join(dir, 'prev2.obj'), '--preview');
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/--preview is only available for glTF/);
+    expect(existsSync(join(dir, 'prev2.obj'))).toBe(false);
+  });
+});
+
 describe('golden master (C1 across code changes)', () => {
   // @clause C1, C16
   it('the committed fixture prints byte-identically to the committed golden', () => {

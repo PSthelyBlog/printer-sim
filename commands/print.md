@@ -25,7 +25,11 @@ The blueprint format, primitives, and composition rules are documented in the
    node "${CLAUDE_PLUGIN_ROOT}/scripts/print.mjs" blueprints/<model>/<model>.blueprint.json -o assets/<model>/<model>.gltf
    ```
    Blueprints live in `blueprints/`, printed assets in `assets/` — sources you
-   edit vs generated files you load.
+   edit vs generated files you load. Variants: `-o <model>.obj` for Wavefront
+   OBJ, `-o <model>.svg` for flat 2D blueprints, `--param name=value` to
+   override declared parameters, `--preview` to also emit a double-clickable
+   HTML viewer. If the user asks to "see" the model, print with `--preview`
+   and point them at the HTML file.
 
 4. **Self-repair.** If the printer rejects the blueprint (exit 1), the stderr
    names the JSON path and violated constraint for every offense. Fix the

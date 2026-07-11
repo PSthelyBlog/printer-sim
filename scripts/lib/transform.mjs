@@ -67,6 +67,31 @@ export function applyMatrix(m, [x, y, z]) {
   ];
 }
 
+// Normal matrix: inverse-transpose of the world matrix's upper 3x3,
+// column-major (m3[col*3 + row]). Required to transform normals under
+// non-uniform scale (a rotated normal would skew). Determinant is never 0
+// here: scale components are validated > 0 and rotations are proper.
+export function normalMatrix(m4) {
+  const a = m4[0], b = m4[1], c = m4[2];
+  const d = m4[4], e = m4[5], f = m4[6];
+  const g = m4[8], h = m4[9], i = m4[10];
+  const det = a * (e * i - f * h) - d * (b * i - c * h) + g * (b * f - c * e);
+  // inverse = adjugate / det; transpose(inverse) = cofactor matrix / det
+  return [
+    (e * i - f * h) / det, -(d * i - f * g) / det, (d * h - e * g) / det,
+    -(b * i - c * h) / det, (a * i - c * g) / det, -(a * h - b * g) / det,
+    (b * f - c * e) / det, -(a * f - c * d) / det, (a * e - b * d) / det,
+  ];
+}
+
+export function applyMatrix3(m3, [x, y, z]) {
+  return [
+    m3[0] * x + m3[3] * y + m3[6] * z,
+    m3[1] * x + m3[4] * y + m3[7] * z,
+    m3[2] * x + m3[5] * y + m3[8] * z,
+  ];
+}
+
 // Unit quaternion [x, y, z, w] for Euler angles in degrees, XYZ order —
 // what the glTF node carries so loaders reconstruct the same rotation.
 export function quaternionXYZ([rxDeg, ryDeg, rzDeg]) {

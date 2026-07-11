@@ -1,13 +1,21 @@
 {
   "name": "printer-sim",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "2D/3D Printer Simulator — Claude authors declarative blueprints and prints them into Three.js-ready glTF assets (games, simulations, industry)",
   "author": {
     "name": "Philippe Sthely",
     "email": "sthely.philippe@gmail.com"
   },
   "license": "MIT",
+  "keywords": [
+    "threejs",
+    "gltf",
+    "3d-models",
+    "2d-shapes",
+    "assets",
+    "blueprints",
+    "generator"
+  ],
   "homepage": "https://github.com/PSthelyBlog/printer-sim",
-  "repository": "https://github.com/PSthelyBlog/printer-sim",
-  "keywords": ["threejs", "gltf", "3d-models", "2d-shapes", "assets", "blueprints", "generator"]
+  "repository": "https://github.com/PSthelyBlog/printer-sim"
 }

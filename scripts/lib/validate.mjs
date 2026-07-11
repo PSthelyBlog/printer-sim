@@ -3,6 +3,8 @@
 // (C4). Explicit null means "absent — use the default" (C17), applied by
 // normalize() before the rules run.
 
+export { TYPE_FIELDS };
+
 export const PART_TYPES = [
   'box', 'sphere', 'cylinder', 'cone', 'torus', 'plane',
   'polygon', 'circle', 'roundedRect', 'group', 'ref',
@@ -25,7 +27,7 @@ const TYPE_FIELDS = {
   circle: ['radius', 'segments', 'extrude'],
   roundedRect: ['size', 'cornerRadius', 'cornerSegments', 'extrude'],
   group: ['children'],
-  ref: ['file'],
+  ref: ['file', 'params'],
 };
 
 // C17: a property explicitly set to null is treated as absent.
@@ -52,8 +54,8 @@ export function validateBlueprint(raw) {
     return { ok: false, errors: [{ path: '$', message: 'blueprint must be a JSON object' }], doc };
   }
   for (const key of Object.keys(doc)) {
-    if (!['blueprint', 'name', 'unit', 'parts'].includes(key)) {
-      errors.push({ path: key, message: 'unknown field (allowed: blueprint, name, unit, parts)' });
+    if (!['blueprint', 'name', 'unit', 'parts', 'params'].includes(key)) {
+      errors.push({ path: key, message: 'unknown field (allowed: blueprint, name, unit, parts, params)' });
     }
   }
   if (doc.blueprint !== 1) {
@@ -158,6 +160,19 @@ function validatePart(part, path, errors) {
     case 'ref':
       if (typeof part.file !== 'string' || part.file.length === 0) {
         errors.push({ path: `${path}.file`, message: 'must be a non-empty string (path to a blueprint file)' });
+      }
+      // expressions were already evaluated in the parent's scope, so by the
+      // time validation runs every passed param must be a finite number
+      if (part.params !== undefined) {
+        if (!isObject(part.params)) {
+          errors.push({ path: `${path}.params`, message: 'must be an object of parameter values' });
+        } else {
+          for (const [name, value] of Object.entries(part.params)) {
+            if (!isFiniteNumber(value)) {
+              errors.push({ path: `${path}.params.${name}`, message: 'must be a finite number (or an expression evaluating to one)' });
+            }
+          }
+        }
       }
       break;
   }

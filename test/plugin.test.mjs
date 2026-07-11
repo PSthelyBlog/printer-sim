@@ -70,4 +70,16 @@ describe('documented conventions (C19)', () => {
     expect(skill).toMatch(/writes nothing/);
     expect(skill).toMatch(/byte-identical/);
   });
+
+  // @clause C20, C27, C30 — the P1 surfaces must be taught, not just implemented
+  it('skill and command document the P1 surfaces: formats, --param, --preview', () => {
+    const skill = read('skills/blueprint-authoring/SKILL.md');
+    for (const marker of ['.obj', '.svg', '--param', '--preview', '"params"']) {
+      expect(skill, `skill missing ${marker}`).toContain(marker);
+    }
+    const cmd = read('commands/print.md');
+    for (const marker of ['.obj', '.svg', '--param', '--preview']) {
+      expect(cmd, `command missing ${marker}`).toContain(marker);
+    }
+  });
 });

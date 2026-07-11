@@ -1,0 +1,10 @@
+{
+  "blueprint": 1,
+  "name": "badge",
+  "params": { "size": 1 },
+  "parts": [
+    { "type": "circle", "name": "disc", "radius": "size", "segments": 24, "material": { "color": "#334466" } },
+    { "type": "roundedRect", "name": "banner", "size": ["size * 1.6", "size * 0.4"], "cornerRadius": "size * 0.1", "translate": [0, "-size * 1.35", 0], "material": { "color": "#772222" } },
+    { "type": "polygon", "name": "arrow", "points": [[0, 0.6], [-0.45, -0.35], [0, -0.12], [0.45, -0.35]], "rotate": [0, 0, 15], "translate": [0.1, 0.05, 0], "material": { "color": "#ddaa33", "opacity": 0.9 } }
+  ]
+}

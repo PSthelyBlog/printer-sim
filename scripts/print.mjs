@@ -1,30 +1,60 @@
 #!/usr/bin/env node
 // Printer Simulator CLI — the I/O edge. All behavior lives in scripts/lib.
-// Usage: node print.mjs <blueprint.json> [-o <output.gltf>]
-// On any rejection: exit 1, errors on stderr, and no output file is written
-// (atomic temp-file + rename — contract C2, C3).
+// Usage: node print.mjs <blueprint.json> [-o <out.gltf|.obj|.svg>]
+//                       [--param name=value]... [--preview]
+// Output format follows the output extension (C20). On any rejection:
+// exit 1, errors on stderr, and no output file is written (C2, C3).
 
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { composeScene } from './lib/compose.mjs';
 import { buildGltf } from './lib/gltf.mjs';
+import { buildObj } from './lib/obj.mjs';
+import { buildSvg } from './lib/svg.mjs';
+import { buildPreview } from './lib/preview.mjs';
 
+const usage = 'usage: node print.mjs <blueprint.json> [-o <out.gltf|.obj|.svg>] [--param name=value]... [--preview]';
 const args = process.argv.slice(2);
 let input = null;
 let output = null;
-for (let i = 0; i < args.length; i++) {
-  if (args[i] === '-o' || args[i] === '--out') output = args[++i];
-  else if (input === null) input = args[i];
-  else {
-    console.error(`error: unexpected argument "${args[i]}"`);
-    process.exit(1);
+let preview = false;
+const params = {};
+let argError = null;
+for (let i = 0; i < args.length && argError === null; i++) {
+  if (args[i] === '-o' || args[i] === '--out') {
+    output = args[++i];
+    if (output === undefined) argError = 'missing value after -o';
+  } else if (args[i] === '--preview') {
+    preview = true;
+  } else if (args[i] === '--param') {
+    const kv = args[++i];
+    const m = kv === undefined ? null : /^([A-Za-z_][A-Za-z0-9_]*)=(-?[0-9]*\.?[0-9]+)$/.exec(kv);
+    if (m === null) argError = `--param expects name=number, got "${kv}"`;
+    else params[m[1]] = Number(m[2]);
+  } else if (input === null) {
+    input = args[i];
+  } else {
+    argError = `unexpected argument "${args[i]}"`;
   }
 }
-if (!input || output === undefined) {
-  console.error('usage: node print.mjs <blueprint.json> [-o <output.gltf>]');
+if (argError !== null || !input) {
+  if (argError) console.error(`error: ${argError}`);
+  console.error(usage);
   process.exit(1);
 }
 if (output === null) output = input.replace(/(\.blueprint)?\.json$/, '') + '.gltf';
+
+// C20: format follows the output extension
+const extMatch = /\.(gltf|obj|svg)$/.exec(output);
+if (extMatch === null) {
+  console.error(`error: ${output}: $: unsupported output extension — use .gltf, .obj, or .svg`);
+  process.exit(1);
+}
+const format = extMatch[1];
+if (preview && format !== 'gltf') {
+  console.error(`error: ${output}: $: --preview is only available for glTF output, not .${format}`);
+  process.exit(1);
+}
 
 // Never throws (compose requires string|null): directories, permission
 // errors, and races all degrade to null -> a clean, named rejection (C2, C3).
@@ -37,7 +67,7 @@ const readFile = (p) => {
 };
 let result;
 try {
-  result = composeScene(input, readFile);
+  result = composeScene(input, readFile, params);
 } catch (e) {
   console.error(`error: ${input}: $: ${e.message}`);
   process.exit(1);
@@ -48,8 +78,24 @@ if (!result.ok) {
 }
 
 let printed;
+let previewHtml = null;
 try {
-  printed = buildGltf(result.root);
+  if (format === 'gltf') {
+    printed = buildGltf(result.root);
+    printed.content = printed.json;
+    if (preview) previewHtml = buildPreview(printed.json, { title: result.root.name });
+  } else if (format === 'obj') {
+    printed = buildObj(result.root);
+    printed.content = printed.text;
+  } else {
+    const svg = buildSvg(result.root);
+    if (!svg.ok) {
+      for (const e of svg.errors) console.error(`error: ${input}: part "${e.part}": ${e.message}`);
+      process.exit(1);
+    }
+    printed = svg;
+    printed.content = svg.text;
+  }
 } catch (e) {
   console.error(`error: ${input}: $: ${e.message}`);
   process.exit(1);
@@ -57,7 +103,15 @@ try {
 
 mkdirSync(dirname(output) || '.', { recursive: true });
 const tmp = `${output}.tmp`;
-writeFileSync(tmp, printed.json);
+writeFileSync(tmp, printed.content);
 renameSync(tmp, output);
-const { nodes, meshes, vertices, triangles } = printed.stats;
-console.log(`printed ${output} (${nodes} nodes, ${meshes} meshes, ${vertices} vertices, ${triangles} triangles)`);
+const statLine = Object.entries(printed.stats)
+  .map(([k, v]) => `${v} ${k}`)
+  .join(', ');
+console.log(`printed ${output} (${statLine})`);
+if (previewHtml !== null) {
+  const previewPath = output.replace(/\.gltf$/, '.html');
+  writeFileSync(`${previewPath}.tmp`, previewHtml);
+  renameSync(`${previewPath}.tmp`, previewPath);
+  console.log(`preview ${previewPath}`);
+}

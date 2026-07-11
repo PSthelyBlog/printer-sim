@@ -5,9 +5,10 @@
 
 import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
-import { Matrix4, Euler, Quaternion, Vector3 } from 'three';
+import { Matrix3, Matrix4, Euler, Quaternion, Vector3 } from 'three';
 import {
   degToRad, identity, multiply, rotationXYZ, trsMatrix, applyMatrix, quaternionXYZ,
+  normalMatrix, applyMatrix3,
 } from '../scripts/lib/transform.mjs';
 
 const angleArb = fc.integer({ min: -7200, max: 7200 }).map((v) => v / 10); // -720.0..720.0 deg
@@ -131,6 +132,52 @@ describe('trsMatrix and multiply', () => {
 
   it('identity leaves points unchanged', () => {
     expect(applyMatrix(identity(), [3, -4, 5])).toEqual([3, -4, 5]);
+  });
+
+  it('normalMatrix matches Three.js getNormalMatrix for any TRS (differential oracle)', () => {
+    fc.assert(
+      fc.property(
+        fc.tuple(angleArb, angleArb, angleArb),
+        fc.tuple(scaleArb, scaleArb, scaleArb),
+        fc.tuple(coordArb, coordArb, coordArb),
+        (rotate, scale, translate) => {
+          const m = trsMatrix({ translate, rotate, scale });
+          const ours = normalMatrix(m);
+          const theirs = new Matrix3().getNormalMatrix(new Matrix4().fromArray(m));
+          expectClose(ours, theirs.elements, 1e-9);
+        },
+      ),
+      { numRuns: 150 },
+    );
+  });
+
+  it('normal direction survives non-uniform scale: a +y face normal under scale [3,1,1] + rotate z 45', () => {
+    // plain rotation of the normal would be wrong here; the normal matrix
+    // must keep it perpendicular to the transformed surface
+    const m = trsMatrix({ rotate: [0, 0, 45], scale: [3, 1, 1] });
+    const [nx, ny, nz] = applyMatrix3(normalMatrix(m), [0, 1, 0]);
+    // surface tangent of the +y face: object x-axis, transformed
+    const tangent = applyMatrix(m, [1, 0, 0]);
+    expect(nx * tangent[0] + ny * tangent[1] + nz * tangent[2]).toBeCloseTo(0, 10);
+    expect(nz).toBeCloseTo(0, 12);
+    expect(Math.hypot(nx, ny)).toBeGreaterThan(0);
+  });
+
+  it('applyMatrix3 matches Three.js Vector3.applyMatrix3 (differential oracle)', () => {
+    fc.assert(
+      fc.property(
+        fc.tuple(angleArb, angleArb, angleArb),
+        fc.tuple(scaleArb, scaleArb, scaleArb),
+        fc.tuple(coordArb, coordArb, coordArb),
+        (rotate, scale, point) => {
+          const m3 = normalMatrix(trsMatrix({ rotate, scale }));
+          const ours = applyMatrix3(m3, point);
+          const theirs = new Vector3(...point).applyMatrix3(new Matrix3().fromArray(m3));
+          expectClose(ours, theirs.toArray(), 1e-9);
+        },
+      ),
+      { numRuns: 100 },
+    );
   });
 
   it('applyMatrix matches Three.js Vector3.applyMatrix4 for random points (differential oracle)', () => {

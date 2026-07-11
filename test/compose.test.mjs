@@ -240,6 +240,102 @@ describe('missing sub-model files are rejected naming both sides (C10)', () => {
   });
 });
 
+describe('parameters through composition (C30–C35)', () => {
+  // @clause C34
+  it('two refs to one file with different params produce different geometry', () => {
+    const result = composeScene('/m/cart.json', reader({
+      '/m/cart.json': bp('cart', [
+        { type: 'ref', name: 'small', file: 'rod.json', params: { len: 1 } },
+        { type: 'ref', name: 'big', file: 'rod.json', params: { len: 4 } },
+        { type: 'ref', name: 'default', file: 'rod.json' },
+      ]),
+      '/m/rod.json': JSON.stringify({
+        blueprint: 1, name: 'rod', params: { len: 2 },
+        parts: [{ type: 'cylinder', name: 'shaft', radius: 0.1, height: 'len' }],
+      }),
+    }));
+    expect(result.ok).toBe(true);
+    const heightOf = (instance) => findNode(findNode(result.root, instance), 'shaft').part.height;
+    expect(heightOf('small')).toBe(1);
+    expect(heightOf('big')).toBe(4);
+    expect(heightOf('default')).toBe(2); // untouched default
+  });
+
+  // @clause C34
+  it('ref params evaluate in the parent scope before flowing down', () => {
+    const result = composeScene('/m/a.json', reader({
+      '/m/a.json': JSON.stringify({
+        blueprint: 1, name: 'a', params: { s: 3 },
+        parts: [{ type: 'ref', name: 'r', file: 'b.json', params: { len: 's * 2' } }],
+      }),
+      '/m/b.json': JSON.stringify({
+        blueprint: 1, name: 'b', params: { len: 1 },
+        parts: [{ type: 'cylinder', name: 'shaft', radius: 0.1, height: 'len' }],
+      }),
+    }));
+    expect(result.ok).toBe(true);
+    expect(findNode(result.root, 'shaft').part.height).toBe(6);
+  });
+
+  // @clause C34
+  it('passing a param the sub-blueprint does not declare is a rejection at the ref path', () => {
+    const result = composeScene('/m/a.json', reader({
+      '/m/a.json': bp('a', [{ type: 'ref', name: 'r', file: 'b.json', params: { girth: 2 } }]),
+      '/m/b.json': JSON.stringify({
+        blueprint: 1, name: 'b', params: { len: 1 },
+        parts: [{ type: 'cylinder', name: 's', radius: 0.1, height: 'len' }],
+      }),
+    }));
+    expect(result.ok).toBe(false);
+    expect(result.errors[0].file).toBe('/m/a.json');
+    expect(result.errors[0].path).toBe('parts[0].params.girth');
+    expect(result.errors[0].message).toMatch(/does not declare parameter "girth"/);
+  });
+
+  // @clause C33
+  it('entry overrides apply to the entry blueprint; undeclared ones reject', () => {
+    const files = {
+      '/m/t.json': JSON.stringify({
+        blueprint: 1, name: 't', params: { h: 2 },
+        parts: [{ type: 'box', name: 'b', size: [1, 'h', 1] }],
+      }),
+    };
+    const ok = composeScene('/m/t.json', reader(files), { h: 7 });
+    expect(ok.ok).toBe(true);
+    expect(findNode(ok.root, 'b').part.size).toEqual([1, 7, 1]);
+    const bad = composeScene('/m/t.json', reader(files), { nope: 1 });
+    expect(bad.ok).toBe(false);
+    expect(bad.errors[0].message).toMatch(/undeclared parameter "nope"/);
+  });
+
+  // @clause C31
+  it('expression failures surface with file and field path', () => {
+    const result = composeScene('/m/m.json', reader({
+      '/m/m.json': JSON.stringify({
+        blueprint: 1, name: 'm', params: { h: 2 },
+        parts: [{ type: 'sphere', name: 's', radius: 'h *' }],
+      }),
+    }));
+    expect(result.ok).toBe(false);
+    expect(result.errors[0]).toEqual({
+      file: '/m/m.json', path: 'parts[0].radius', message: expect.stringMatching(/unexpected end/),
+    });
+  });
+
+  // @clause C35
+  it('an expression as a param default is a rejection', () => {
+    const result = composeScene('/m/m.json', reader({
+      '/m/m.json': JSON.stringify({
+        blueprint: 1, name: 'm', params: { h: '2 * 2' },
+        parts: [{ type: 'box', name: 'b', size: [1, 1, 1] }],
+      }),
+    }));
+    expect(result.ok).toBe(false);
+    expect(result.errors[0].path).toBe('params.h');
+    expect(result.errors[0].message).toMatch(/numeric literals/);
+  });
+});
+
 describe('null fields flow through as absent (C17)', () => {
   // @clause C17
   it('a part with null transform fields composes with defaults', () => {

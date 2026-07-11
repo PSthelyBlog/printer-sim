@@ -6,17 +6,19 @@
 
 import { dirname, resolve } from 'node:path';
 import { validateBlueprint } from './validate.mjs';
+import { declaredParams, substituteParams } from './params.mjs';
 
 const MESH_TYPES = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'plane', 'polygon', 'circle', 'roundedRect'];
 
-export function composeScene(entryPath, readFile) {
+// entryParams: overrides for the entry blueprint's declared params (C33).
+export function composeScene(entryPath, readFile, entryParams = {}) {
   const errors = [];
-  const root = loadBlueprint(resolve(entryPath), [], readFile, errors, null);
+  const root = loadBlueprint(resolve(entryPath), [], readFile, errors, null, entryParams);
   if (errors.length > 0) return { ok: false, errors };
   return { ok: true, root };
 }
 
-function loadBlueprint(absPath, ancestors, readFile, errors, refSite) {
+function loadBlueprint(absPath, ancestors, readFile, errors, refSite, overrides = {}) {
   if (ancestors.includes(absPath)) {
     const chain = [...ancestors.slice(ancestors.indexOf(absPath)), absPath];
     errors.push({
@@ -42,7 +44,29 @@ function loadBlueprint(absPath, ancestors, readFile, errors, refSite) {
     errors.push({ file: absPath, path: '$', message: `invalid JSON: ${e.message}` });
     return null;
   }
-  const { ok, errors: validationErrors, doc } = validateBlueprint(raw);
+  // params: overrides must all be declared by this blueprint (C33, C34) —
+  // reported at the referencing site so the author fixes the right file
+  const declared = declaredParams(raw);
+  let badOverride = false;
+  for (const name of Object.keys(overrides)) {
+    if (!declared.includes(name)) {
+      badOverride = true;
+      errors.push(
+        refSite
+          ? { file: refSite.file, path: `${refSite.partPath}.params.${name}`, message: `sub-model ${absPath} does not declare parameter "${name}"` }
+          : { file: absPath, path: 'params', message: `override of undeclared parameter "${name}"` },
+      );
+    }
+  }
+  if (badOverride) return null;
+  // expressions evaluate before validation, so every constraint applies to
+  // the result exactly as to a literal (C30, C32)
+  const { doc: substituted, errors: paramErrors } = substituteParams(raw, overrides);
+  if (paramErrors.length > 0) {
+    for (const e of paramErrors) errors.push({ file: absPath, ...e });
+    return null;
+  }
+  const { ok, errors: validationErrors, doc } = validateBlueprint(substituted);
   if (!ok) {
     for (const e of validationErrors) errors.push({ file: absPath, ...e });
     return null;
@@ -101,12 +125,17 @@ function buildNode(part, path, filePath, ancestors, readFile, errors) {
       .filter((n) => n !== null);
     return { kind: 'group', ...base, children };
   }
-  // ref: resolve relative to the file that references it (C8, C9, C10)
+  // ref: resolve relative to the file that references it (C8, C9, C10);
+  // per-instance params already evaluated in this file's scope (C34)
   const target = resolve(dirname(filePath), part.file);
-  const loaded = loadBlueprint(target, [...ancestors, filePath], readFile, errors, {
-    file: filePath,
-    path: `${path}.file`,
-  });
+  const loaded = loadBlueprint(
+    target,
+    [...ancestors, filePath],
+    readFile,
+    errors,
+    { file: filePath, path: `${path}.file`, partPath: path },
+    part.params ?? {},
+  );
   if (loaded === null) return null;
   return { kind: 'group', ...base, children: [loaded] };
 }

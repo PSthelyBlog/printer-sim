@@ -15,8 +15,15 @@ blueprint and reprinting, never by editing the printed file.
 ## Printing
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/print.mjs" <blueprint.json> [-o <output.gltf>]
+node "${CLAUDE_PLUGIN_ROOT}/scripts/print.mjs" <blueprint.json> [-o <output>] [--param name=value]... [--preview]
 ```
+
+The output format follows the output extension: `.gltf` (default), `.obj`
+(geometry-only Wavefront, world-space baked, for DCC/tooling interchange),
+or `.svg` (flat 2D blueprints only — any 3D or extruded part is a rejection
+naming it; blueprint +y renders up). `--preview` (glTF only) writes an extra
+`<output>.html` that renders the model with orbit controls when opened
+straight from disk — model embedded, Three.js from CDN.
 
 Project convention: blueprints under `blueprints/<model>/`, printed assets
 under `assets/<model>/` (generated — safe to gitignore).
@@ -76,11 +83,39 @@ it is rejected). Parts without a material print visibly neutral gray.
 | `circle` | `radius` | `segments` (48), `extrude` |
 | `roundedRect` | `size: [w,h]`, `cornerRadius` | `cornerSegments` (8), `extrude` |
 | `group` | `children: [parts…]` | — transform applies to all children |
-| `ref` | `file` (path relative to this blueprint) | — instances a sub-model |
+| `ref` | `file` (path relative to this blueprint) | `params` — instances a sub-model, optionally with its own parameter values |
 
 2D shapes print as flat meshes in the xy-plane at z=0 (double-sided);
 `extrude: <depth>` is the explicit opt-in that gives them depth, centered on
 z=0. Rotate flat shapes with `rotate: [-90, 0, 0]` to lay them on the ground.
+
+### Parametric blueprints
+
+Declare numeric parameters with literal defaults; any numeric field may hold
+an arithmetic expression over them (`+ - * / ( )`, unary minus, standard
+precedence). Use them so "make it taller" is a one-parameter edit:
+
+```json
+{
+  "blueprint": 1,
+  "name": "tower",
+  "params": { "height": 2, "radius": 0.4 },
+  "parts": [
+    { "type": "cylinder", "name": "shaft", "radius": "radius", "height": "height",
+      "translate": [0, "height / 2", 0] },
+    { "type": "cone", "name": "roof", "radius": "radius * 1.3", "height": "height * 0.35",
+      "translate": [0, "height * 1.175", 0] }
+  ]
+}
+```
+
+- Override per print: `--param height=3` (repeatable). Overriding an
+  undeclared name is a rejection.
+- A `ref` may pass `"params": { "radius": 0.3 }` — evaluated in the parent's
+  scope, so two instances of one sub-model can differ.
+- Every constraint applies to the evaluated result: an expression yielding 0
+  in a dimension is rejected at that field's path, like a literal 0.
+- Defaults are literals only; expressions live in part fields.
 
 ### Composing complex models
 

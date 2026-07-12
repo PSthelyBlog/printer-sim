@@ -54,7 +54,9 @@ instance via `ref` params. Repeat a part with an **`array`** modifier —
 `linear`, `grid`, or `radial` (gear teeth, fences, bolt circles) — one edit
 scales the count. Reflect a part with a **`mirror`** for symmetry, and shape
 one with a **`deform`** — `twist`, `taper`, or `bend` (a twisted, tapered
-part in a radial array is a turbine or auger).
+part in a radial array is a turbine or auger). Cut and combine solids with a
+**CSG boolean** — `subtract` a cylinder from a plate to drill a hole, `union`
+parts into one watertight mesh, or `intersect` to trim to a bound.
 
 ## Blueprint at a glance
 
@@ -71,7 +73,8 @@ part in a radial array is a turbine or auger).
 
 Primitives: `box, sphere, cylinder, cone, torus, plane, capsule, tube, wedge,
 prism` · 2D (flat or extruded): `polygon, circle, roundedRect` · structure:
-`group, ref, array, mirror` · shaping: `deform` (twist/taper/bend).
+`group, ref, array, mirror` · shaping: `deform` (twist/taper/bend) · CSG:
+`union, subtract, intersect`.
 Conventions: meters, +Y up, degrees, XYZ rotation order — all matching
 Three.js defaults. Full reference: `skills/blueprint-authoring/SKILL.md`.
 

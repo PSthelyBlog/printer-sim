@@ -5,16 +5,20 @@
 
 export { TYPE_FIELDS };
 
+export const BOOLEAN_TYPES = ['union', 'subtract', 'intersect'];
+
 export const PART_TYPES = [
   'box', 'sphere', 'cylinder', 'cone', 'torus', 'plane',
   'polygon', 'circle', 'roundedRect',
   'capsule', 'tube', 'wedge', 'prism',
   'group', 'ref', 'array', 'mirror',
+  ...BOOLEAN_TYPES,
 ];
 
 export const ARRAY_MODES = ['linear', 'grid', 'radial'];
 export const DEFORM_KINDS = ['twist', 'taper', 'bend'];
 const AXES = ['x', 'y', 'z'];
+const SHAPE_2D_TYPES = ['polygon', 'circle', 'roundedRect'];
 
 const COMMON_FIELDS = ['type', 'name', 'translate', 'rotate', 'scale'];
 
@@ -25,7 +29,10 @@ const MESH_PART_TYPES = [
   'box', 'sphere', 'cylinder', 'cone', 'torus', 'plane',
   'polygon', 'circle', 'roundedRect', 'capsule', 'tube', 'wedge', 'prism',
 ];
-const MATERIAL_TYPES = MESH_PART_TYPES;
+// A boolean result renders as one mesh, so it carries a `material` (C74) — but
+// it is NOT a mesh part for `deform` purposes: deformers apply only to a single
+// primitive's own geometry, so `deform` on a boolean is rejected (C76, as C59).
+const MATERIAL_TYPES = [...MESH_PART_TYPES, ...BOOLEAN_TYPES];
 
 const TYPE_FIELDS = {
   box: ['size'],
@@ -45,6 +52,9 @@ const TYPE_FIELDS = {
   ref: ['file', 'params'],
   array: ['mode', 'child', 'count', 'offset', 'counts', 'spacing', 'radius', 'axis', 'angle', 'orient'],
   mirror: ['axis', 'child'],
+  union: ['children'],
+  subtract: ['children'],
+  intersect: ['children'],
 };
 
 // C17: a property explicitly set to null is treated as absent.
@@ -239,6 +249,43 @@ function validatePart(part, path, errors) {
         validatePart(part.child, `${path}.child`, errors);
       }
       break;
+    case 'union':
+    case 'subtract':
+    case 'intersect':
+      // C65: two or more operand subtrees. C72 (static half): each operand
+      // must be a closed solid — a flat 2D shape or plane operand is rejected
+      // at its own path (the dynamic non-manifold guard backstops the rest).
+      if (!Array.isArray(part.children) || part.children.length < 2) {
+        errors.push({ path: `${path}.children`, message: 'must be an array of at least 2 operand parts' });
+      } else {
+        part.children.forEach((child, i) => {
+          validatePart(child, `${path}.children[${i}]`, errors);
+          checkOperandSolid(child, `${path}.children[${i}]`, errors);
+        });
+      }
+      break;
+  }
+}
+
+// C72 (static): a boolean operand must be a closed solid. A `plane` or a
+// non-extruded 2D shape is an open surface — reject it (naming its JSON path,
+// C3), recursing through group/array/mirror to the offending leaf. Primitives,
+// extruded 2D shapes, nested booleans, and refs are treated as solid (a ref is
+// opaque; the dynamic operand guard in csg.mjs backstops it).
+function checkOperandSolid(part, path, errors) {
+  if (!isObject(part) || typeof part.type !== 'string') return;
+  if (part.type === 'plane') {
+    errors.push({ path, message: 'a plane is a flat open surface and cannot be a boolean operand (operands must be closed solids)' });
+    return;
+  }
+  if (SHAPE_2D_TYPES.includes(part.type) && part.extrude === undefined) {
+    errors.push({ path, message: `a flat 2D ${part.type} is an open surface — give it an extrude to use it as a boolean operand` });
+    return;
+  }
+  if (part.type === 'group' && Array.isArray(part.children)) {
+    part.children.forEach((c, i) => checkOperandSolid(c, `${path}.children[${i}]`, errors));
+  } else if ((part.type === 'array' || part.type === 'mirror') && part.child !== undefined) {
+    checkOperandSolid(part.child, `${path}.child`, errors);
   }
 }
 

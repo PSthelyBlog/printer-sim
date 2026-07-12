@@ -6,10 +6,16 @@
 import { tessellate } from './geometry.mjs';
 import { mesh2d } from './shape2d.mjs';
 import { applyDeformers } from './deform.mjs';
+import { booleanGeometry, BOOLEAN_TYPES } from './csg.mjs';
 
 const SHAPE_2D_TYPES = ['polygon', 'circle', 'roundedRect'];
 
 export function geometryFor(part) {
+  // A CSG boolean is the one leaf whose geometry is computed, not tessellated:
+  // it re-enters here so every 3D writer picks up the merged mesh through this
+  // single path (ADR-005). geometryFor is passed in so csg.mjs can bake each
+  // operand subtree without importing this module back (no import cycle).
+  if (BOOLEAN_TYPES.includes(part.type)) return booleanGeometry(part, geometryFor);
   const geom = SHAPE_2D_TYPES.includes(part.type) ? mesh2d(part) : tessellate(part);
   if (Array.isArray(part.deform) && part.deform.length > 0) {
     return applyDeformers(geom, part.deform);

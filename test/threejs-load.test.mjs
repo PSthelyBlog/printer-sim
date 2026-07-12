@@ -182,3 +182,71 @@ describe('v0.4 features load and render correctly', () => {
     }
   });
 });
+
+describe('v0.5 CSG booleans load and render as solids', () => {
+  let s;
+  beforeAll(async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'printer-sim-v05-'));
+    writeFileSync(join(dir, 'm.blueprint.json'), JSON.stringify({
+      blueprint: 1,
+      name: 'm',
+      parts: [
+        // a drilled plate (subtract)
+        { type: 'subtract', name: 'holed', translate: [-2, 0, 0], children: [
+          { type: 'box', name: 'plate', size: [1.5, 0.4, 1.5] },
+          { type: 'cylinder', name: 'bore', radius: 0.3, height: 1 },
+        ] },
+        // a union whose second operand is a MIRROR: the reflected sphere must
+        // render outward. Three disjoint spheres, so a correct result's volume
+        // is core + 2 ears; an inside-out reflected ear would cancel one ear.
+        { type: 'union', name: 'sym', translate: [2, 0, 0], children: [
+          { type: 'sphere', name: 'core', radius: 0.5, widthSegments: 24, heightSegments: 12 },
+          { type: 'mirror', name: 'ears', axis: 'x',
+            child: { type: 'sphere', name: 'ear', radius: 0.3, widthSegments: 24, heightSegments: 12, translate: [0.9, 0, 0] } },
+        ] },
+      ],
+    }));
+    const out = join(dir, 'm.gltf');
+    const res = spawnSync(process.execPath, [CLI, join(dir, 'm.blueprint.json'), '-o', out], { encoding: 'utf8' });
+    expect(res.status, res.stderr).toBe(0);
+    s = (await loadGltf(readFileSync(out, 'utf8'))).scene;
+    s.updateMatrixWorld(true);
+  });
+
+  const meshSignedVolume = (mesh) => {
+    const g = mesh.geometry;
+    const pos = g.getAttribute('position');
+    const idx = g.getIndex();
+    const n = idx ? idx.count : pos.count;
+    const at = (i) => { const j = idx ? idx.getX(i) : i; return new Vector3(pos.getX(j), pos.getY(j), pos.getZ(j)); };
+    let V = 0;
+    for (let i = 0; i < n; i += 3) V += at(i).dot(at(i + 1).clone().cross(at(i + 2)));
+    return V / 6;
+  };
+
+  // @clause C66 — each boolean is one addressable mesh; operands are gone
+  it('booleans load as single named meshes with operands swallowed', () => {
+    expect(s.getObjectByName('holed')).toBeDefined();
+    expect(s.getObjectByName('sym')).toBeDefined();
+    for (const gone of ['plate', 'bore', 'core', 'ear', 'ears']) {
+      expect(s.getObjectByName(gone), gone).toBeUndefined();
+    }
+  });
+
+  // @clause C69 — the drilled plate loads outward (positive volume) + unit normals
+  it('the drilled plate is a positive-volume solid with unit normals', () => {
+    const mesh = s.getObjectByName('holed');
+    expect(meshSignedVolume(mesh)).toBeGreaterThan(0);
+    const nrm = mesh.geometry.getAttribute('normal');
+    for (let i = 0; i < nrm.count; i++) {
+      expect(Math.hypot(nrm.getX(i), nrm.getY(i), nrm.getZ(i))).toBeCloseTo(1, 5);
+    }
+  });
+
+  // @clause C69 — the mirrored operand renders OUTWARD (winding reversal on
+  // merge). Core+2 ears ≈ 0.73; an inside-out reflected ear would cancel one
+  // and drop it toward core-only (~0.51). > 0.6 proves the reflection is solid.
+  it('a mirrored operand merges outward, not inside-out', () => {
+    expect(meshSignedVolume(s.getObjectByName('sym'))).toBeGreaterThan(0.6);
+  });
+});

@@ -349,3 +349,85 @@ describe('null fields flow through as absent (C17)', () => {
     expect(findNode(result.root, 'b').translate).toEqual([0, 0, 0]);
   });
 });
+
+// CSG booleans at the compose layer (contract C66, C74, C77, C6).
+describe('CSG boolean composition', () => {
+  const boolBp = (over = {}) => bp('m', [{
+    type: 'subtract', name: 'bracket',
+    children: [box('plate', { size: [2, 0.4, 2] }), box('bore')],
+    ...over,
+  }]);
+
+  // @clause C66
+  it('collapses to one mesh node under its own name; operands are swallowed', () => {
+    const { ok, root } = composeScene('/m/m.json', reader({ '/m/m.json': boolBp() }));
+    expect(ok).toBe(true);
+    const nodes = collect(root);
+    const bracket = nodes.find((n) => n.name === 'bracket');
+    expect(bracket.kind).toBe('mesh');
+    expect(bracket.part.type).toBe('subtract');
+    expect(bracket.part.operands.length).toBe(2);
+    expect(nodes.some((n) => n.name === 'plate')).toBe(false);
+    expect(nodes.some((n) => n.name === 'bore')).toBe(false);
+  });
+
+  // @clause C74
+  it('material resolves own -> first operand -> default (undefined)', () => {
+    const own = composeScene('/m/m.json', reader({ '/m/m.json': boolBp({ material: { color: '#112233' } }) }));
+    expect(findNode(own.root, 'bracket').part.material).toEqual({ color: '#112233' });
+
+    const inherit = composeScene('/m/m.json', reader({ '/m/m.json': bp('m', [{
+      type: 'union', name: 'u', children: [box('a', { material: { color: '#aabbcc' } }), box('b')],
+    }]) }));
+    expect(findNode(inherit.root, 'u').part.material).toEqual({ color: '#aabbcc' });
+
+    const none = composeScene('/m/m.json', reader({ '/m/m.json': bp('m', [{
+      type: 'union', name: 'u', children: [box('a'), box('b')],
+    }]) }));
+    expect(findNode(none.root, 'u').part.material).toBeUndefined();
+  });
+
+  // @clause C74 — the first declared material deep in operand 0 is used
+  it('inherits the first declared material inside the first operand subtree', () => {
+    const r = composeScene('/m/m.json', reader({ '/m/m.json': bp('m', [{
+      type: 'subtract', name: 's',
+      children: [{ type: 'group', name: 'g', children: [box('a'), box('a2', { material: { color: '#00ff00' } })] }, box('t')],
+    }]) }));
+    expect(findNode(r.root, 's').part.material).toEqual({ color: '#00ff00' });
+  });
+
+  // @clause C77 — the expansion budget recurses through a boolean operand
+  it('rejects a boolean whose array operand exceeds the copy budget', () => {
+    const result = composeScene('/m/m.json', reader({ '/m/m.json': bp('m', [{
+      type: 'union', name: 'u',
+      children: [
+        { type: 'array', name: 'many', mode: 'linear', count: 200000, offset: [1, 0, 0], child: box('c') },
+        box('b'),
+      ],
+    }]) }));
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => /exceed/.test(e.message))).toBe(true);
+  });
+
+  // @clause C6/C66 — operand names are still validated for uniqueness
+  it('rejects duplicate operand names within a boolean', () => {
+    const result = composeScene('/m/m.json', reader({ '/m/m.json': bp('m', [{
+      type: 'intersect', name: 'x', children: [box('dup'), box('dup')],
+    }]) }));
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => /duplicate part name "dup"/.test(e.message))).toBe(true);
+  });
+
+  // @clause C42/C66 — an array of a boolean names copies by the boolean only
+  it('an array of a boolean suffixes only the boolean name; operands stay swallowed', () => {
+    const { ok, root } = composeScene('/m/m.json', reader({ '/m/m.json': bp('m', [{
+      type: 'array', name: 'row', mode: 'linear', count: 2, offset: [3, 0, 0],
+      child: { type: 'subtract', name: 'cell', children: [box('a'), box('b')] },
+    }]) }));
+    expect(ok).toBe(true);
+    const meshNames = collect(root).filter((n) => n.kind === 'mesh').map((n) => n.name);
+    expect(meshNames).toContain('cell_0');
+    expect(meshNames).toContain('cell_1');
+    expect(meshNames.every((n) => n.startsWith('cell'))).toBe(true);
+  });
+});

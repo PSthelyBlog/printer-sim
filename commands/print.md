@@ -31,9 +31,10 @@ The blueprint format, primitives, and composition rules are documented in the
    `--preview` to also emit a double-clickable HTML viewer. For anything
    regular and repeated (gear teeth, fence pickets, a grid of crates), use an
    `array` part rather than copy-pasting; for symmetric models use a `mirror`;
-   to shape a part (twisted column, tapered leg, bent pipe) add a `deform`;
-   and reach for the `capsule`/`tube`/`wedge`/`prism` primitives — see the
-   skill. If the user asks to "see" the model, print with `--preview` and
+   to shape a part (twisted column, tapered leg, bent pipe) add a `deform`; to
+   cut or combine solids (drill a hole, hollow a shell, weld parts, trim to a
+   bound) use a `subtract`/`union`/`intersect` boolean; and reach for the
+   `capsule`/`tube`/`wedge`/`prism` primitives — see the skill. If the user asks to "see" the model, print with `--preview` and
    point them at the HTML file.
 
 4. **Self-repair.** If the printer rejects the blueprint (exit 1), the stderr

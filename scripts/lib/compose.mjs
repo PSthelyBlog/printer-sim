@@ -5,7 +5,7 @@
 // named (C9), missing sub-model files naming the referencing blueprint (C10).
 
 import { dirname, resolve } from 'node:path';
-import { validateBlueprint } from './validate.mjs';
+import { validateBlueprint, BOOLEAN_TYPES } from './validate.mjs';
 import { declaredParams, substituteParams } from './params.mjs';
 import { rotationXYZ, applyMatrix } from './transform.mjs';
 
@@ -122,6 +122,12 @@ function checkUniqueNames(parts, pathPrefix, file, errors, seen = new Map()) {
     if (part.type === 'group' && Array.isArray(part.children)) {
       checkUniqueNames(part.children, `${partPath}.children`, file, errors, seen);
     }
+    // C66: a boolean's operands are swallowed into one mesh, but their names
+    // are still validated for uniqueness within the blueprint (C6) — recurse
+    // like a group. Only the boolean's own name becomes a scene node.
+    if (BOOLEAN_TYPES.includes(part.type) && Array.isArray(part.children)) {
+      checkUniqueNames(part.children, `${partPath}.children`, file, errors, seen);
+    }
     // C42: an array's copies are named <childname>_<i>; those expanded names
     // must be unique within the blueprint too (catches two sibling arrays
     // with the same child, or an array child colliding with a literal part).
@@ -155,7 +161,8 @@ function checkUniqueNames(parts, pathPrefix, file, errors, seen = new Map()) {
 // materialized, so this is cheap even for the pathological inputs it guards
 // against. Reports at the array whose cumulative expansion crosses the line.
 function checkExpansionBudget(part, path, multiplier, errors) {
-  if (part.type === 'group' && Array.isArray(part.children)) {
+  if ((part.type === 'group' || BOOLEAN_TYPES.includes(part.type)) && Array.isArray(part.children)) {
+    // operands are combined, not copied, so they carry the same multiplier
     part.children.forEach((child, i) => checkExpansionBudget(child, `${path}.children[${i}]`, multiplier, errors));
     return;
   }
@@ -200,6 +207,9 @@ function structuralNames(part) {
     const childNames = structuralNames(part.child);
     return [part.name, ...childNames, ...childNames.map((n) => `${n}_mirror`)];
   }
+  // A leaf, or a boolean: a boolean falls through here and contributes only its
+  // own name — its operands are merged away and are not scene nodes (C66),
+  // unlike a group whose children each surface a name.
   return typeof part.name === 'string' ? [part.name] : [];
 }
 
@@ -236,6 +246,9 @@ function buildNode(part, path, filePath, ancestors, readFile, errors) {
   }
   if (part.type === 'mirror') {
     return buildMirrorNode(part, path, filePath, ancestors, readFile, errors, base);
+  }
+  if (BOOLEAN_TYPES.includes(part.type)) {
+    return buildBooleanNode(part, path, filePath, ancestors, readFile, errors, base);
   }
   // ref: resolve relative to the file that references it (C8, C9, C10);
   // per-instance params already evaluated in this file's scope (C34)
@@ -343,4 +356,33 @@ function buildMirrorNode(part, path, filePath, ancestors, readFile, errors, base
     children: [suffixNamesWith(structuredClone(template), '_mirror')],
   };
   return { kind: 'group', ...base, children: [template, reflected] };
+}
+
+// C65–C74: a boolean lowers to ONE mesh node bearing the boolean's own name.
+// Its operands are built as ordinary composed subtrees (so nested array/mirror/
+// ref/boolean expansion and cycle detection come for free) and carried, fully
+// expanded, on the synthetic part's `operands` field — geometryFor merges them
+// via the CSG kernel. Unlike a group, the operands do NOT become scene nodes
+// (C66). Material resolves own -> first operand's -> default (C74).
+function buildBooleanNode(part, path, filePath, ancestors, readFile, errors, base) {
+  const operands = part.children.map((child, i) =>
+    buildNode(child, `${path}.children[${i}]`, filePath, ancestors, readFile, errors));
+  if (operands.some((n) => n === null)) return null; // an operand failed to build
+  const material = part.material ?? firstDeclaredMaterial(operands[0]);
+  const synthetic = { type: part.type, name: part.name, operands };
+  if (material !== undefined) synthetic.material = material;
+  return { kind: 'mesh', ...base, part: synthetic };
+}
+
+// The first material declared anywhere in an operand subtree, depth-first
+// (C74's "first operand's material", well-defined even when the operand is a
+// group/array/mirror that cannot itself carry one). undefined -> the writer's
+// neutral default (C13).
+function firstDeclaredMaterial(node) {
+  if (node.kind === 'mesh') return node.part.material;
+  for (const child of node.children ?? []) {
+    const m = firstDeclaredMaterial(child);
+    if (m !== undefined) return m;
+  }
+  return undefined;
 }

@@ -1,6 +1,6 @@
 ---
 name: blueprint-authoring
-description: This skill should be used when the user asks to "print" a 2D/3D model, generate a Three.js asset, create a glTF model, or design/revise/compose printer-sim blueprints. Covers the blueprint JSON format, primitives, 2D shapes, sub-model composition via refs, materials, and the print/self-repair workflow.
+description: This skill should be used when the user asks to "print" a 2D/3D model, generate a Three.js asset, create a glTF model, or design/revise/compose printer-sim blueprints. Covers the blueprint JSON format, primitives, 2D shapes, sub-model composition via refs, arrays, mirror, deformers, CSG booleans (union/subtract/intersect), materials, and the print/self-repair workflow.
 version: 0.1.0
 ---
 
@@ -91,6 +91,7 @@ it is rejected). Parts without a material print visibly neutral gray.
 | `ref` | `file` (path relative to this blueprint) | `params` — instances a sub-model, optionally with its own parameter values |
 | `array` | `mode`, `child` | repeats `child` — see below. Carries its own transform, applied above all copies |
 | `mirror` | `axis` (`x`/`y`/`z`), `child` | keeps `child` and adds its reflection across the plane ⊥ axis; reflected names get a `_mirror` suffix |
+| `union` / `subtract` / `intersect` | `children: [parts…]` (≥2) | combine operand solids into one watertight mesh — merge / cut / keep-overlap (CSG). Carries its own transform and `material` |
 
 2D shapes print as flat meshes in the xy-plane at z=0 (double-sided);
 `extrude: <depth>` is the explicit opt-in that gives them depth, centered on
@@ -187,6 +188,41 @@ suffixed (`arm` → `arm`, `arm_mirror`) and it renders as a proper solid.
 For multi-axis symmetry (e.g. 4-way), don't nest `mirror` inside `mirror` —
 the flat `_mirror` suffix collides, so it's rejected. Instead mirror once and
 wrap the result in a `group`, or give the inner parts distinct names.
+
+### Booleans — cutting and combining (CSG)
+
+`union`, `subtract`, and `intersect` merge two or more operand solids
+(`children`) into one new watertight mesh — the way real parts are defined by
+what you cut and join. This is how you drill a hole, hollow a shell, weld two
+solids into one, or trim a shape to a bound.
+
+```json
+{ "type": "subtract", "name": "bracket",
+  "children": [
+    { "type": "box", "name": "plate", "size": [2, 0.4, 2] },
+    { "type": "cylinder", "name": "bore", "radius": 0.3, "height": 1 }
+  ] }
+```
+
+- **union** — the combined volume of all children (weld solids into one).
+- **subtract** — the first child minus the rest (drill/cut): `[A, B, C]` is
+  `A − (B ∪ C)`.
+- **intersect** — only the volume shared by every child (trim to a bound).
+
+An operand may be **any solid subtree** — a primitive, a `group`, a `ref`, an
+`array`, a `mirror`, a deformed part, or another boolean — so a drilled plate
+radially arrayed, or a union of two mirrored halves, is a few lines. Operands
+must be **closed solids**: a flat 2D shape or a `plane` is rejected (give a 2D
+shape an `extrude` first). The result is one mesh under the boolean's own name;
+the operands are merged away and are *not* separate scene nodes. Its material
+is the boolean's own `material`, else the first operand's, else the default
+gray.
+
+A boolean that removes all geometry (a subtract that erases the base, an
+intersect of disjoint solids) is a rejection, not an empty print — and a
+boolean is 3D, so printing one to SVG is rejected. Exactly-coplanar faces
+between operands are best-effort; nudge one operand slightly to avoid flush
+faces if a seam looks off.
 
 ### Composing complex models
 

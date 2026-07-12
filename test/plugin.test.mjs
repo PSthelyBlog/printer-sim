@@ -105,4 +105,16 @@ describe('documented conventions (C19)', () => {
       expect(cmd, `command missing ${marker}`).toContain(marker);
     }
   });
+
+  // @clause C65 — the v0.5.0 CSG surfaces must be taught in both places
+  it('skill and command document union, subtract, and intersect', () => {
+    const skill = read('skills/blueprint-authoring/SKILL.md');
+    for (const marker of ['union', 'subtract', 'intersect', 'CSG', 'children']) {
+      expect(skill, `skill missing ${marker}`).toContain(marker);
+    }
+    const cmd = read('commands/print.md');
+    for (const marker of ['union', 'subtract', 'intersect']) {
+      expect(cmd, `command missing ${marker}`).toContain(marker);
+    }
+  });
 });

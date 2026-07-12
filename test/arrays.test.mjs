@@ -312,6 +312,18 @@ describe('v0.2.0 compatibility (C50)', () => {
   });
 });
 
+describe('v0.4.0 compatibility (C79)', () => {
+  // @clause C79 — a blueprint using no boolean parts prints byte-identically to
+  // its v0.4.0 output. The modeling fixture exercises the v0.4 features (mirror,
+  // deformers, new primitives) and no CSG; its golden predates CSG, so adding
+  // the boolean path must not shift a single byte.
+  it('the modeling fixture (mirror + deform + primitives, no CSG) matches its pre-CSG golden', () => {
+    const modeling = composeScene(join(here, 'fixtures', 'modeling', 'modeling.blueprint.json'), diskReader);
+    expect(modeling.ok).toBe(true);
+    expect(buildGltf(modeling.root).json).toBe(readFileSync(join(here, 'goldens', 'modeling.gltf'), 'utf8'));
+  });
+});
+
 describe('mirror modifier (C51–C53, C63)', () => {
   const cone = (over = {}) => ({ type: 'cone', name: 'spike', radius: 0.3, height: 1, ...over });
 

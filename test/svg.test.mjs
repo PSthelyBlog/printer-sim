@@ -99,6 +99,17 @@ describe('flatness rejections (C24)', () => {
     expect(result.errors[0].part).toBe('sheet');
   });
 
+  // @clause C78 — a CSG boolean is 3D content and is rejected naming the part
+  it('rejects a CSG boolean as 3D content', () => {
+    const result = buildSvg(scene([{
+      type: 'subtract', name: 'cut',
+      children: [{ type: 'box', name: 'a', size: [1, 1, 1] }, { type: 'box', name: 'b', size: [0.5, 2, 0.5] }],
+    }]));
+    expect(result.ok).toBe(false);
+    expect(result.errors[0].part).toBe('cut');
+    expect(result.errors[0].message).toMatch(/"subtract".*only flat 2D/);
+  });
+
   // @clause C24, C59 — a deformer reshapes 3D geometry the flat outline can't show
   it('a deformed 2D shape is rejected naming the part', () => {
     const result = buildSvg(scene([{ type: 'circle', name: 'warped', radius: 1, deform: [{ twist: 30, axis: 'z' }] }]));

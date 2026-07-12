@@ -330,3 +330,59 @@ describe('explicit null means absent (C17)', () => {
     expect(normalize({ a: null, b: { c: null, d: 1 }, e: [1, null] })).toEqual({ b: { d: 1 }, e: [1, null] });
   });
 });
+
+// CSG booleans at the format layer (contract C65, C72, C74, C76).
+describe('CSG boolean validation', () => {
+  const boolPart = (type, children, over = {}) => ({ type, name: 'bool', children, ...over });
+  const twoBoxes = () => [boxPart({ name: 'a' }), boxPart({ name: 'b' })];
+
+  // @clause C65
+  it('a boolean with two or more operands is valid', () => {
+    for (const t of ['union', 'subtract', 'intersect']) {
+      expect(validateBlueprint(valid([boolPart(t, twoBoxes())])).ok, t).toBe(true);
+    }
+    expect(validateBlueprint(valid([boolPart('union', [boxPart({ name: 'a' }), boxPart({ name: 'b' }), boxPart({ name: 'c' })])])).ok).toBe(true);
+  });
+
+  // @clause C65
+  it('fewer than two operands is rejected at .children', () => {
+    expectError(valid([boolPart('union', [boxPart({ name: 'a' })])]), 'parts[0].children', /at least 2/);
+    expectError(valid([boolPart('subtract', [])]), 'parts[0].children', /at least 2/);
+  });
+
+  // @clause C72
+  it('a plane operand is rejected as an open surface, naming its path', () => {
+    expectError(
+      valid([boolPart('subtract', [boxPart({ name: 'a' }), { type: 'plane', name: 'p', size: [1, 1] }])]),
+      'parts[0].children[1]', /plane .*open surface/,
+    );
+  });
+
+  // @clause C72
+  it('a flat 2D operand is rejected; an extruded 2D operand is accepted', () => {
+    expectError(
+      valid([boolPart('union', [boxPart({ name: 'a' }), { type: 'circle', name: 'c', radius: 1 }])]),
+      'parts[0].children[1]', /flat 2D circle/,
+    );
+    expect(validateBlueprint(valid([boolPart('union', [boxPart({ name: 'a' }), { type: 'circle', name: 'c', radius: 1, extrude: 0.5 }])])).ok).toBe(true);
+  });
+
+  // @clause C72 — the open-operand check recurses to the offending leaf
+  it('a plane nested in a group operand is rejected at its nested path', () => {
+    const grp = { type: 'group', name: 'g', children: [boxPart({ name: 'a' }), { type: 'plane', name: 'p', size: [1, 1] }] };
+    expectError(valid([boolPart('intersect', [grp, boxPart({ name: 'b' })])]), 'parts[0].children[0].children[1]', /plane/);
+  });
+
+  // @clause C74
+  it('a boolean carries a material field', () => {
+    expect(validateBlueprint(valid([boolPart('union', twoBoxes(), { material: { color: '#ff0000' } })])).ok).toBe(true);
+  });
+
+  // @clause C76
+  it('a deform on a boolean is rejected — deformers are mesh-part-only', () => {
+    expectError(
+      valid([boolPart('union', twoBoxes(), { deform: [{ twist: 30, axis: 'y' }] })]),
+      'parts[0].deform', /unknown field for type "union"/,
+    );
+  });
+});

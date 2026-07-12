@@ -1,0 +1,32 @@
+{
+  "blueprint": 1,
+  "name": "csg-showcase",
+  "parts": [
+    {
+      "type": "subtract", "name": "drilled-plate",
+      "material": { "color": "#4a90d9" },
+      "translate": [-2.5, 0, 0],
+      "children": [
+        { "type": "box", "name": "plate", "size": [2, 0.5, 2] },
+        { "type": "cylinder", "name": "bore", "radius": 0.35, "height": 1 }
+      ]
+    },
+    {
+      "type": "union", "name": "peg-blob",
+      "material": { "color": "#7ac74f" },
+      "children": [
+        { "type": "sphere", "name": "ball", "radius": 0.7, "widthSegments": 24, "heightSegments": 12 },
+        { "type": "cylinder", "name": "stem", "radius": 0.3, "height": 1.6, "translate": [0, 0.8, 0] }
+      ]
+    },
+    {
+      "type": "intersect", "name": "rounded-cube",
+      "material": { "color": "#e8703a" },
+      "translate": [2.5, 0, 0],
+      "children": [
+        { "type": "box", "name": "cube", "size": [1.1, 1.1, 1.1] },
+        { "type": "sphere", "name": "ball2", "radius": 0.72, "widthSegments": 24, "heightSegments": 12 }
+      ]
+    }
+  ]
+}

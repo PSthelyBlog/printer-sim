@@ -9,7 +9,7 @@ import { validateBlueprint } from './validate.mjs';
 import { declaredParams, substituteParams } from './params.mjs';
 import { rotationXYZ, applyMatrix } from './transform.mjs';
 
-const MESH_TYPES = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'plane', 'polygon', 'circle', 'roundedRect'];
+const MESH_TYPES = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'plane', 'polygon', 'circle', 'roundedRect', 'capsule', 'tube', 'wedge', 'prism'];
 
 // Ceiling on total expanded copies per blueprint. Arrays multiply through
 // nesting, so a small blueprint (counts [1000,1000,1000], or nested counts)
@@ -134,6 +134,18 @@ function checkUniqueNames(parts, pathPrefix, file, errors, seen = new Map()) {
         }
       }
     }
+    // C53: a mirror produces the child's names plus their `_mirror` variants;
+    // all must be unique within the blueprint.
+    if (part.type === 'mirror' && part.child !== undefined) {
+      const childNames = structuralNames(part.child);
+      for (const nm of [...childNames, ...childNames.map((n) => `${n}_mirror`)]) {
+        if (seen.has(nm)) {
+          errors.push({ file, path: partPath, message: `mirror expansion produces duplicate name "${nm}" (names must be unique within a blueprint)` });
+        } else {
+          seen.set(nm, partPath);
+        }
+      }
+    }
   });
 }
 
@@ -152,6 +164,15 @@ function checkExpansionBudget(part, path, multiplier, errors) {
     if (total > MAX_COPIES) {
       errors.push({ path, message: `array expands to ${total} copies, exceeding the limit of ${MAX_COPIES} — reduce the count or split the model` });
       return; // don't recurse: the factor only grows deeper
+    }
+    checkExpansionBudget(part.child, `${path}.child`, total, errors);
+  }
+  // a mirror keeps the original and a reflected copy — a ×2 on its child (C63)
+  if (part.type === 'mirror' && part.child !== undefined) {
+    const total = multiplier * 2;
+    if (total > MAX_COPIES) {
+      errors.push({ path, message: `mirror expands to ${total} copies, exceeding the limit of ${MAX_COPIES} — reduce the count or split the model` });
+      return;
     }
     checkExpansionBudget(part.child, `${path}.child`, total, errors);
   }
@@ -174,6 +195,10 @@ function structuralNames(part) {
   }
   if (part.type === 'array' && part.child !== undefined) {
     return [part.name, ...arrayCopyNames(part)];
+  }
+  if (part.type === 'mirror' && part.child !== undefined) {
+    const childNames = structuralNames(part.child);
+    return [part.name, ...childNames, ...childNames.map((n) => `${n}_mirror`)];
   }
   return typeof part.name === 'string' ? [part.name] : [];
 }
@@ -208,6 +233,9 @@ function buildNode(part, path, filePath, ancestors, readFile, errors) {
   }
   if (part.type === 'array') {
     return buildArrayNode(part, path, filePath, ancestors, readFile, errors, base);
+  }
+  if (part.type === 'mirror') {
+    return buildMirrorNode(part, path, filePath, ancestors, readFile, errors, base);
   }
   // ref: resolve relative to the file that references it (C8, C9, C10);
   // per-instance params already evaluated in this file's scope (C34)
@@ -285,7 +313,34 @@ function copyPlacements(part) {
 
 // Suffix every node name in a built subtree with _<i> (C42).
 function suffixNames(node, i) {
-  if (typeof node.name === 'string') node.name = `${node.name}_${i}`;
-  for (const child of node.children ?? []) suffixNames(child, i);
+  return suffixNamesWith(node, `_${i}`);
+}
+
+function suffixNamesWith(node, suffix) {
+  if (typeof node.name === 'string') node.name = `${node.name}${suffix}`;
+  for (const child of node.children ?? []) suffixNamesWith(child, suffix);
   return node;
+}
+
+// C51–C53, C63: build the child subtree once, keep it as-is, and add a
+// reflected clone. The reflection is a negative-axis scale on a nameless
+// wrapper (handles the full spatial reflection of the subtree via matrix
+// math); the clone's names are suffixed `_mirror`. The negative determinant
+// makes conformant loaders (and our OBJ writer) reverse winding so the
+// mirrored solid renders outward-facing, not inside-out (C52).
+function buildMirrorNode(part, path, filePath, ancestors, readFile, errors, base) {
+  const template = buildNode(part.child, `${path}.child`, filePath, ancestors, readFile, errors);
+  if (template === null) return null;
+  const axis = { x: 0, y: 1, z: 2 }[part.axis];
+  const scale = [1, 1, 1];
+  scale[axis] = -1;
+  const reflected = {
+    kind: 'group',
+    name: undefined, // structural wrapper carrying the reflection
+    translate: [0, 0, 0],
+    rotate: [0, 0, 0],
+    scale,
+    children: [suffixNamesWith(structuredClone(template), '_mirror')],
+  };
+  return { kind: 'group', ...base, children: [template, reflected] };
 }

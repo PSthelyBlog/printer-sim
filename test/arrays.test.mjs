@@ -312,6 +312,91 @@ describe('v0.2.0 compatibility (C50)', () => {
   });
 });
 
+describe('mirror modifier (C51–C53, C63)', () => {
+  const cone = (over = {}) => ({ type: 'cone', name: 'spike', radius: 0.3, height: 1, ...over });
+
+  // @clause C51
+  it('keeps the original and adds a reflection across the named axis', () => {
+    const r = single([{ type: 'mirror', name: 'sym', axis: 'x', child: cone({ translate: [2, 0, 0] }) }]);
+    expect(r.ok).toBe(true);
+    expect(close(worldOf(r.root, 'spike'), [2, 0, 0])).toBe(true);
+    expect(close(worldOf(r.root, 'spike_mirror'), [-2, 0, 0])).toBe(true);
+  });
+
+  // @clause C51
+  it('mirrors across y and z too', () => {
+    const ry = single([{ type: 'mirror', name: 'm', axis: 'y', child: cone({ translate: [0, 3, 0] }) }]);
+    expect(close(worldOf(ry.root, 'spike_mirror'), [0, -3, 0])).toBe(true);
+    const rz = single([{ type: 'mirror', name: 'm', axis: 'z', child: cone({ translate: [0, 0, 4] }) }]);
+    expect(close(worldOf(rz.root, 'spike_mirror'), [0, 0, -4])).toBe(true);
+  });
+
+  // @clause C52 — the reflected wrapper carries a negative-axis scale, so its
+  // world transform has negative determinant (loaders/OBJ flip winding → solid)
+  it('the reflected copy has a negative-determinant transform (renders outward, not inside-out)', () => {
+    const r = single([{ type: 'mirror', name: 'm', axis: 'x', child: cone({ translate: [2, 0, 0] }) }]);
+    // find the nameless wrapper carrying the reflection
+    const wrappers = collect(r.root).filter((n) => n.kind === 'group' && n.name === undefined);
+    expect(wrappers.length).toBe(1);
+    expect(wrappers[0].scale).toEqual([-1, 1, 1]);
+  });
+
+  // @clause C53
+  it('reflected names are _mirror-suffixed and distinct; a collision is rejected', () => {
+    const ok = single([{ type: 'mirror', name: 'm', axis: 'x', child: { type: 'group', name: 'arm', children: [cone(), { type: 'box', name: 'pad', size: [1, 1, 1] }] } }]);
+    const names = meshNames(ok.root).sort();
+    expect(names).toEqual(['pad', 'pad_mirror', 'spike', 'spike_mirror']);
+
+    // a literal part named spike_mirror collides with the mirror's output
+    const bad = single([
+      { type: 'box', name: 'spike_mirror', size: [1, 1, 1] },
+      { type: 'mirror', name: 'm', axis: 'x', child: cone() },
+    ]);
+    expect(bad.ok).toBe(false);
+    expect(bad.errors.some((e) => /duplicate name "spike_mirror"/.test(e.message))).toBe(true);
+  });
+
+  // @clause C62
+  it('composes: a mirror may wrap a group, and a deformed part mirrors too', () => {
+    const r = single([{
+      type: 'mirror', name: 'm', axis: 'x',
+      child: { type: 'box', name: 'blade', size: [0.4, 2, 0.2], translate: [1, 0, 0], deform: [{ twist: 45, axis: 'y' }] },
+    }]);
+    expect(r.ok).toBe(true);
+    expect(meshNames(r.root).sort()).toEqual(['blade', 'blade_mirror']);
+  });
+
+  // @clause C63
+  it('counts as a ×2 toward the expansion budget', () => {
+    // a mirror of a 60000-copy array = 120000 > 100000 limit
+    const r = single([{
+      type: 'mirror', name: 'm', axis: 'x',
+      child: { type: 'array', name: 'a', mode: 'linear', count: 60000, offset: [1, 0, 0], child: { type: 'box', name: 'u', size: [1, 1, 1] } },
+    }]);
+    expect(r.ok).toBe(false);
+    expect(r.errors[0].message).toMatch(/exceeding the limit/);
+  });
+
+  // @clause C53 — documented limitation: a mirror nested directly in another
+  // mirror collides on the flat `_mirror` suffix and is cleanly rejected (not
+  // a crash). Multi-axis symmetry is done by mirroring once + wrapping/naming.
+  it('a mirror nested in a mirror is a clean rejection (flat _mirror suffix limitation)', () => {
+    const r = single([{
+      type: 'mirror', name: 'mx', axis: 'x',
+      child: { type: 'mirror', name: 'my', axis: 'y', child: { type: 'box', name: 'corner', size: [1, 1, 1], translate: [1, 1, 0] } },
+    }]);
+    expect(r.ok).toBe(false);
+    expect(r.errors.some((e) => /duplicate name "corner_mirror"/.test(e.message))).toBe(true);
+  });
+
+  // @clause C61
+  it('rejects a missing child and an unknown axis', () => {
+    expect(single([{ type: 'mirror', name: 'm', axis: 'x' }]).errors.some((e) => e.path === 'parts[0].child')).toBe(true);
+    expect(single([{ type: 'mirror', name: 'm', axis: 'w', child: cone() }]).errors.some((e) => e.path === 'parts[0].axis')).toBe(true);
+    expect(single([{ type: 'mirror', name: 'm', child: cone() }]).errors.some((e) => e.path === 'parts[0].axis')).toBe(true);
+  });
+});
+
 describe('deep-clone independence', () => {
   it('copies do not share mutable node objects with each other', () => {
     const r = single([{ type: 'array', name: 'row', mode: 'linear', count: 3, offset: [1, 0, 0], child: tooth() }]);

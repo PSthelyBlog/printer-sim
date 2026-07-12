@@ -5,11 +5,9 @@
 // and TRS transforms mirror the blueprint exactly (C7). Parts without a
 // material get a visible neutral gray, non-metallic one (C13).
 
-import { tessellate } from './geometry.mjs';
-import { mesh2d } from './shape2d.mjs';
+import { geometryFor } from './meshgeom.mjs';
 import { quaternionXYZ } from './transform.mjs';
 
-const SHAPE_2D_TYPES = ['polygon', 'circle', 'roundedRect'];
 const ARRAY_BUFFER = 34962;
 const ELEMENT_ARRAY_BUFFER = 34963;
 const FLOAT = 5126;
@@ -114,7 +112,7 @@ export function assembleGltf(root, { generator = 'printer-sim' } = {}) {
 
   function addMesh(sceneNode) {
     const part = sceneNode.part;
-    const geom = SHAPE_2D_TYPES.includes(part.type) ? mesh2d(part) : tessellate(part);
+    const geom = geometryFor(part);
     meshes.push({
       name: sceneNode.name,
       primitives: [

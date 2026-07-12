@@ -4,11 +4,8 @@
 // (inverse-transpose — correct under non-uniform scale), renormalized.
 // Deterministic bytes (C1): fixed line order, canonical JS number formatting.
 
-import { tessellate } from './geometry.mjs';
-import { mesh2d } from './shape2d.mjs';
-import { trsMatrix, multiply, applyMatrix, normalMatrix, applyMatrix3 } from './transform.mjs';
-
-const SHAPE_2D_TYPES = ['polygon', 'circle', 'roundedRect'];
+import { geometryFor } from './meshgeom.mjs';
+import { trsMatrix, multiply, applyMatrix, normalMatrix, applyMatrix3, determinant3 } from './transform.mjs';
 
 export function buildObj(root, { generator = 'printer-sim' } = {}) {
   const lines = [`# ${generator} OBJ export`, `# model: ${root.name}`];
@@ -19,8 +16,12 @@ export function buildObj(root, { generator = 'printer-sim' } = {}) {
     const world = multiply(parentMatrix, trsMatrix(node));
     if (node.kind === 'mesh') {
       const part = node.part;
-      const geom = SHAPE_2D_TYPES.includes(part.type) ? mesh2d(part) : tessellate(part);
+      const geom = geometryFor(part);
       const nm = normalMatrix(world);
+      // A reflection (negative-determinant world matrix, e.g. under a mirror)
+      // turns CCW winding into CW; OBJ has no loader to compensate, so reverse
+      // each triangle's winding to keep the baked geometry outward-facing (C52).
+      const reflected = determinant3(world) < 0;
       lines.push(`o ${node.name}`);
       const vertexCount = geom.positions.length / 3;
       for (let i = 0; i < vertexCount; i++) {
@@ -33,7 +34,9 @@ export function buildObj(root, { generator = 'printer-sim' } = {}) {
         lines.push(`vn ${nx / len} ${ny / len} ${nz / len}`);
       }
       for (let i = 0; i < geom.indices.length; i += 3) {
-        const [a, b, c] = [geom.indices[i], geom.indices[i + 1], geom.indices[i + 2]].map((j) => j + indexBase);
+        const tri = [geom.indices[i], geom.indices[i + 1], geom.indices[i + 2]];
+        if (reflected) tri.reverse();
+        const [a, b, c] = tri.map((j) => j + indexBase);
         lines.push(`f ${a}//${a} ${b}//${b} ${c}//${c}`);
       }
       indexBase += vertexCount;

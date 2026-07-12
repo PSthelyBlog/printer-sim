@@ -126,3 +126,59 @@ describe('stock GLTFLoader round-trip', () => {
     expect(bed.y).toBeGreaterThan(wheel.y);
   });
 });
+
+describe('v0.4 features load and render correctly', () => {
+  let s;
+  beforeAll(async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'printer-sim-v04-'));
+    writeFileSync(join(dir, 'm.blueprint.json'), JSON.stringify({
+      blueprint: 1,
+      name: 'm',
+      params: { tw: 90 },
+      parts: [
+        { type: 'capsule', name: 'pill', radius: 0.4, height: 1, translate: [-2, 0, 0] },
+        { type: 'prism', name: 'hex', sides: 6, radius: 0.6, height: 1 },
+        { type: 'box', name: 'twisted', size: [0.5, 2, 0.5], translate: [2, 0, 0], deform: [{ twist: 'tw', axis: 'y' }] },
+        { type: 'mirror', name: 'sym', axis: 'x', child: { type: 'cone', name: 'spike', radius: 0.3, height: 1, translate: [4, 0, 0] } },
+      ],
+    }));
+    const out = join(dir, 'm.gltf');
+    const res = spawnSync(process.execPath, [CLI, join(dir, 'm.blueprint.json'), '-o', out], { encoding: 'utf8' });
+    expect(res.status, res.stderr).toBe(0);
+    s = (await loadGltf(readFileSync(out, 'utf8'))).scene;
+    s.updateMatrixWorld(true);
+  });
+
+  // @clause C54
+  it('the new primitives load and are addressable', () => {
+    for (const n of ['pill', 'hex']) expect(s.getObjectByName(n), n).toBeDefined();
+  });
+
+  // @clause C51
+  it('the mirror produces both halves at reflected positions', () => {
+    const a = new Vector3();
+    const b = new Vector3();
+    s.getObjectByName('spike').getWorldPosition(a);
+    s.getObjectByName('spike_mirror').getWorldPosition(b);
+    expect(a.x).toBeCloseTo(4, 5);
+    expect(b.x).toBeCloseTo(-4, 5);
+  });
+
+  // @clause C52 — the reflected half must render outward, not inside-out.
+  // Three.js flips front-face when the world matrix determinant is negative;
+  // assert the mirror node carries that negative determinant (and the original
+  // does not), which is what makes the render correct.
+  it('the reflected half has a negative-determinant world matrix (renders as a solid)', () => {
+    expect(s.getObjectByName('spike').matrixWorld.determinant()).toBeGreaterThan(0);
+    expect(s.getObjectByName('spike_mirror').matrixWorld.determinant()).toBeLessThan(0);
+  });
+
+  // @clause C55, C58 — a twisted part loads with unit normals (not inverted)
+  it('the twisted part loads with unit-length normals', () => {
+    const mesh = s.getObjectByName('twisted');
+    const n = mesh.geometry.getAttribute('normal');
+    for (let i = 0; i < n.count; i++) {
+      expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1, 5);
+    }
+  });
+});

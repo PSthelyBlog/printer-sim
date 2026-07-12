@@ -214,6 +214,54 @@ describe('dimensions must be > 0 — rejected, never clamped (C4)', () => {
     );
   });
 
+  it('accepts the v0.4 primitives and modifiers', () => {
+    const res = validateBlueprint(valid([
+      { type: 'capsule', name: 'c', radius: 0.5, height: 1, radialSegments: 16, capSegments: 4 },
+      { type: 'tube', name: 't', innerRadius: 0.3, outerRadius: 0.6, height: 1 },
+      { type: 'wedge', name: 'w', size: [1, 1, 1] },
+      { type: 'prism', name: 'p', sides: 6, radius: 1, height: 2 },
+      { type: 'box', name: 'd', size: [1, 1, 1], deform: [{ twist: 90, axis: 'y' }, { taper: 0.5 }] },
+      { type: 'mirror', name: 'm', axis: 'x', child: { type: 'box', name: 'inner', size: [1, 1, 1] } },
+    ]));
+    expect(res.errors).toEqual([]);
+  });
+
+  it('rejects degenerate v0.4 primitive dimensions at their paths (C54)', () => {
+    expectError(valid([{ type: 'capsule', name: 'c', radius: 0, height: 1 }]), 'parts[0].radius', /greater than 0/);
+    expectError(valid([{ type: 'tube', name: 't', innerRadius: 0.6, outerRadius: 0.5, height: 1 }]), 'parts[0].innerRadius', /less than outerRadius/);
+    expectError(valid([{ type: 'tube', name: 't', innerRadius: 0.5, outerRadius: 1 }]), 'parts[0].height', /missing/);
+    expectError(valid([{ type: 'prism', name: 'p', sides: 2, radius: 1, height: 1 }]), 'parts[0].sides', /greater than or equal to 3/);
+    expectError(valid([{ type: 'prism', name: 'p', sides: 5.5, radius: 1, height: 1 }]), 'parts[0].sides', /integer/);
+    expectError(valid([{ type: 'wedge', name: 'w', size: [1, 0, 1] }]), 'parts[0].size[1]', /greater than 0/);
+  });
+
+  it('deformers are rejected on non-mesh parts (C59)', () => {
+    expectError(
+      valid([{ type: 'group', name: 'g', deform: [{ twist: 45 }], children: [boxPart()] }]),
+      'parts[0].deform',
+      /unknown field for type "group"/,
+    );
+    expectError(
+      valid([{ type: 'array', name: 'a', mode: 'linear', count: 2, offset: [1, 0, 0], deform: [{ twist: 45 }], child: boxPart() }]),
+      'parts[0].deform',
+      /unknown field for type "array"/,
+    );
+    expectError(
+      valid([{ type: 'mirror', name: 'm', axis: 'x', deform: [{ twist: 45 }], child: boxPart() }]),
+      'parts[0].deform',
+      /unknown field for type "mirror"/,
+    );
+  });
+
+  it('deformer contents are validated (C61)', () => {
+    expectError(valid([boxPart({ deform: 'twist' })]), 'parts[0].deform', /must be an array/);
+    expectError(valid([boxPart({ deform: [{ swirl: 45 }] })]), 'parts[0].deform[0]', /exactly one of: twist, taper, bend/);
+    expectError(valid([boxPart({ deform: [{ twist: 45, taper: 2 }] })]), 'parts[0].deform[0]', /exactly one/);
+    expectError(valid([boxPart({ deform: [{ twist: 'lots' }] })]), 'parts[0].deform[0].twist', /finite number/);
+    expectError(valid([boxPart({ deform: [{ twist: 45, axis: 'w' }] })]), 'parts[0].deform[0].axis', /x, y, z/);
+    expectError(valid([boxPart({ deform: [{ twist: 45, speed: 3 }] })]), 'parts[0].deform[0].speed', /unknown field/);
+  });
+
   it('material on group or ref parts is rejected, never a silent no-op', () => {
     expectError(
       valid([{ type: 'group', name: 'g', material: { color: '#ff0000' }, children: [boxPart()] }]),

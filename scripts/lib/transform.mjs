@@ -84,6 +84,15 @@ export function normalMatrix(m4) {
   ];
 }
 
+// Determinant of a 4x4 matrix's upper-left 3x3 — negative under a reflection
+// (odd number of axis flips), which tells a writer to reverse triangle winding.
+export function determinant3(m4) {
+  const a = m4[0], b = m4[1], c = m4[2];
+  const d = m4[4], e = m4[5], f = m4[6];
+  const g = m4[8], h = m4[9], i = m4[10];
+  return a * (e * i - f * h) - d * (b * i - c * h) + g * (b * f - c * e);
+}
+
 export function applyMatrix3(m3, [x, y, z]) {
   return [
     m3[0] * x + m3[3] * y + m3[6] * z,

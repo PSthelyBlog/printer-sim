@@ -8,6 +8,8 @@ export const DEFAULTS = {
   cylinder: { radialSegments: 32 },
   cone: { radialSegments: 32 },
   torus: { radialSegments: 24, tubularSegments: 48 },
+  capsule: { radialSegments: 32, capSegments: 8 },
+  tube: { radialSegments: 32 },
 };
 
 export function tessellate(part) {
@@ -33,6 +35,14 @@ export function tessellate(part) {
       );
     case 'plane':
       return plane(part.size);
+    case 'capsule':
+      return capsule(part.radius, part.height, part.radialSegments ?? DEFAULTS.capsule.radialSegments, part.capSegments ?? DEFAULTS.capsule.capSegments);
+    case 'tube':
+      return tube(part.innerRadius, part.outerRadius, part.height, part.radialSegments ?? DEFAULTS.tube.radialSegments);
+    case 'wedge':
+      return wedge(part.size);
+    case 'prism':
+      return prism(part.sides, part.radius, part.height);
     default:
       throw new Error(`no tessellator for part type "${part.type}"`);
   }
@@ -198,4 +208,192 @@ export function plane([w, h]) {
     indices: [0, 1, 2, 0, 2, 3],
     doubleSided: true,
   };
+}
+
+// Capsule: a cylinder of `height` between two hemispherical caps of `radius`,
+// axis +Y. Total height = height + 2*radius. Smooth radial normals; the
+// cylinder wall is the band between the two hemispheres' equator rings.
+// capSegments = rings per hemisphere. Watertight, outward unit normals.
+export function capsule(radius, height, radialSegments, capSegments) {
+  const n = radialSegments;
+  const hh = height / 2;
+  const positions = [];
+  const normals = [];
+  const indices = [];
+  const rings = []; // starting vertex index of each full (n+1)-vertex ring
+
+  // ny = vertical component of the (unit) surface normal; horizontal part is radial
+  const addRing = (y, ringRadius, ny) => {
+    const base = positions.length / 3;
+    const nh = Math.sqrt(Math.max(0, 1 - ny * ny));
+    for (let i = 0; i <= n; i++) {
+      const theta = (i / n) * 2 * Math.PI;
+      const cx = Math.cos(theta);
+      const cz = Math.sin(theta);
+      positions.push(ringRadius * cx, y, ringRadius * cz);
+      normals.push(nh * cx, ny, nh * cz);
+    }
+    rings.push(base);
+  };
+
+  // top hemisphere: pole (+y) → top equator (y=hh, r=radius)
+  for (let iy = 0; iy <= capSegments; iy++) {
+    const phi = (iy / capSegments) * (Math.PI / 2); // 0 at pole, π/2 at equator
+    addRing(hh + radius * Math.cos(phi), radius * Math.sin(phi), Math.cos(phi));
+  }
+  // bottom hemisphere: bottom equator (y=-hh, r=radius) → pole (−y). The
+  // top-equator→bottom-equator stitch forms the cylinder wall (radial normals).
+  for (let iy = 0; iy <= capSegments; iy++) {
+    const phi = (iy / capSegments) * (Math.PI / 2); // 0 at equator, π/2 at pole
+    addRing(-hh - radius * Math.sin(phi), radius * Math.cos(phi), -Math.sin(phi));
+  }
+
+  for (let r = 0; r < rings.length - 1; r++) {
+    const a = rings[r];
+    const b = rings[r + 1];
+    for (let i = 0; i < n; i++) {
+      indices.push(a + i, a + i + 1, b + i + 1, a + i, b + i + 1, b + i);
+    }
+  }
+  return { positions, normals, indices };
+}
+
+// Hollow cylinder, axis +Y: outer wall (outward normals), inner wall (inward
+// normals), and two annular end caps. Requires 0 < innerRadius < outerRadius.
+export function tube(innerRadius, outerRadius, height, radialSegments) {
+  const n = radialSegments;
+  const hh = height / 2;
+  const positions = [];
+  const normals = [];
+  const indices = [];
+
+  const wall = (r, outward) => {
+    const base = positions.length / 3;
+    for (const y of [hh, -hh]) {
+      for (let i = 0; i <= n; i++) {
+        const theta = (i / n) * 2 * Math.PI;
+        const cx = Math.cos(theta);
+        const cz = Math.sin(theta);
+        positions.push(r * cx, y, r * cz);
+        const s = outward ? 1 : -1;
+        normals.push(s * cx, 0, s * cz);
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      const t0 = base + i;
+      const t1 = t0 + 1;
+      const b0 = base + (n + 1) + i;
+      const b1 = b0 + 1;
+      if (outward) indices.push(t0, t1, b1, t0, b1, b0);
+      else indices.push(t0, b1, t1, t0, b0, b1);
+    }
+  };
+  wall(outerRadius, true);
+  wall(innerRadius, false);
+
+  // end caps: annulus between inner and outer at each y, normal ±Y
+  for (const [y, ny] of [[hh, 1], [-hh, -1]]) {
+    const base = positions.length / 3;
+    for (let i = 0; i <= n; i++) {
+      const theta = (i / n) * 2 * Math.PI;
+      const cx = Math.cos(theta);
+      const cz = Math.sin(theta);
+      positions.push(outerRadius * cx, y, outerRadius * cz);
+      normals.push(0, ny, 0);
+      positions.push(innerRadius * cx, y, innerRadius * cz);
+      normals.push(0, ny, 0);
+    }
+    for (let i = 0; i < n; i++) {
+      const o0 = base + i * 2;
+      const in0 = o0 + 1;
+      const o1 = base + (i + 1) * 2;
+      const in1 = o1 + 1;
+      if (ny > 0) indices.push(o0, in0, in1, o0, in1, o1);
+      else indices.push(o0, in1, in0, o0, o1, in1);
+    }
+  }
+  return { positions, normals, indices };
+}
+
+// Right triangular prism (a ramp): a box of size [w,h,d] with the +y face
+// collapsed to the edge at -x, so the slope faces +x/+y. Flat normals.
+export function wedge([w, h, d]) {
+  const hx = w / 2;
+  const hy = h / 2;
+  const hz = d / 2;
+  // profile in the xy-plane: right triangle (-hx,-hy) (hx,-hy) (-hx,hy)
+  // extruded along z. Faces: bottom, back (-x), slope (hypotenuse), 2 ends.
+  const positions = [];
+  const normals = [];
+  const indices = [];
+  const quad = (a, b, c, dd, nx, ny, nz) => {
+    const base = positions.length / 3;
+    for (const p of [a, b, c, dd]) {
+      positions.push(p[0], p[1], p[2]);
+      normals.push(nx, ny, nz);
+    }
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  const tri = (a, b, c, nx, ny, nz) => {
+    const base = positions.length / 3;
+    for (const p of [a, b, c]) {
+      positions.push(p[0], p[1], p[2]);
+      normals.push(nx, ny, nz);
+    }
+    indices.push(base, base + 1, base + 2);
+  };
+  // corners
+  const A = [-hx, -hy, hz], B = [hx, -hy, hz], C = [-hx, hy, hz]; // front (+z) triangle
+  const D = [-hx, -hy, -hz], E = [hx, -hy, -hz], F = [-hx, hy, -hz]; // back (-z) triangle
+  // bottom (-y)
+  quad(D, E, B, A, 0, -1, 0);
+  // back wall (-x)
+  quad(A, C, F, D, -1, 0, 0);
+  // slope (hypotenuse from (hx,-hy) to (-hx,hy)): normal in xy, pointing +x+y
+  const sl = Math.hypot(h, w);
+  quad(B, E, F, C, h / sl, w / sl, 0);
+  // two end caps (+z, -z)
+  tri(A, B, C, 0, 0, 1);
+  tri(D, F, E, 0, 0, -1);
+  return { positions, normals, indices };
+}
+
+// Regular n-gon prism, axis +Y: n side quads + two n-gon fan caps. n >= 3.
+export function prism(sides, radius, height) {
+  const n = sides;
+  const hh = height / 2;
+  const positions = [];
+  const normals = [];
+  const indices = [];
+
+  // sides: each face is flat, so give each its own 4 vertices with a face normal
+  for (let i = 0; i < n; i++) {
+    const t0 = (i / n) * 2 * Math.PI;
+    const t1 = ((i + 1) / n) * 2 * Math.PI;
+    const x0 = Math.cos(t0), z0 = Math.sin(t0);
+    const x1 = Math.cos(t1), z1 = Math.sin(t1);
+    const mx = Math.cos((t0 + t1) / 2), mz = Math.sin((t0 + t1) / 2); // face normal (radial midpoint)
+    const base = positions.length / 3;
+    positions.push(radius * x0, hh, radius * z0, radius * x1, hh, radius * z1, radius * x1, -hh, radius * z1, radius * x0, -hh, radius * z0);
+    for (let k = 0; k < 4; k++) normals.push(mx, 0, mz);
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  // caps
+  for (const [y, ny] of [[hh, 1], [-hh, -1]]) {
+    const center = positions.length / 3;
+    positions.push(0, y, 0);
+    normals.push(0, ny, 0);
+    for (let i = 0; i < n; i++) {
+      const t = (i / n) * 2 * Math.PI;
+      positions.push(radius * Math.cos(t), y, radius * Math.sin(t));
+      normals.push(0, ny, 0);
+    }
+    for (let i = 0; i < n; i++) {
+      const v0 = center + 1 + i;
+      const v1 = center + 1 + ((i + 1) % n);
+      if (ny > 0) indices.push(center, v1, v0);
+      else indices.push(center, v0, v1);
+    }
+  }
+  return { positions, normals, indices };
 }

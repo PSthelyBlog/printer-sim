@@ -80,12 +80,17 @@ it is rejected). Parts without a material print visibly neutral gray.
 | `cone` | `radius`, `height` | `radialSegments` (32) — apex up |
 | `torus` | `radius`, `tube` | `radialSegments` (24), `tubularSegments` (48) — lies flat |
 | `plane` | `size: [w,h]` | — flat quad in xy at z=0, faces +z |
+| `capsule` | `radius`, `height` | `radialSegments` (32), `capSegments` (8) — cylinder + 2 hemisphere caps; total height = height + 2·radius |
+| `tube` | `innerRadius`, `outerRadius`, `height` | `radialSegments` (32) — hollow cylinder; inner < outer |
+| `wedge` | `size: [w,h,d]` | — right triangular prism / ramp |
+| `prism` | `sides` (≥3), `radius`, `height` | — regular n-gon prism (hex bolt, etc.) |
 | `polygon` | `points: [[x,y],…]` (≥3, simple — self-intersection is rejected) | `extrude` |
 | `circle` | `radius` | `segments` (48), `extrude` |
 | `roundedRect` | `size: [w,h]`, `cornerRadius` | `cornerSegments` (8), `extrude` |
 | `group` | `children: [parts…]` | — transform applies to all children |
 | `ref` | `file` (path relative to this blueprint) | `params` — instances a sub-model, optionally with its own parameter values |
 | `array` | `mode`, `child` | repeats `child` — see below. Carries its own transform, applied above all copies |
+| `mirror` | `axis` (`x`/`y`/`z`), `child` | keeps `child` and adds its reflection across the plane ⊥ axis; reflected names get a `_mirror` suffix |
 
 2D shapes print as flat meshes in the xy-plane at z=0 (double-sided);
 `extrude: <depth>` is the explicit opt-in that gives them depth, centered on
@@ -145,6 +150,43 @@ count of 0, a radial `radius` of 0, or a missing `child` is a rejection. The
 `child` may be any part — a primitive, a `group`, a `ref`, or another
 `array` (nested arrays suffix twice: `leaf_2_1`). Counts and offsets can be
 parameters, so a gear's tooth count is one `--param`.
+
+### Deformers — shaping a part
+
+Any mesh part may carry a `deform`: an ordered list of `twist`, `taper`, or
+`bend`, each reshaping the part's own geometry along an axis (default `y`).
+Order matters — they apply as written.
+
+```json
+{ "type": "box", "name": "blade", "size": [0.4, 2, 0.2],
+  "deform": [{ "twist": 90, "axis": "y" }, { "taper": 0.6, "axis": "y" }] }
+```
+
+- **twist** — total degrees across the part's extent (90 = the far face is a
+  quarter-turn from the near face).
+- **taper** — the far-end cross-section scale (0.5 = half width at the far
+  end, 1 = no taper).
+- **bend** — total degrees the part curves over its extent.
+
+Normals are recomputed so lit surfaces stay correct. Deformers apply to a
+single mesh part (a primitive or 2D shape) — not to a `group`/`ref`/`array`/
+`mirror` (that's a rejection). A twisted, tapered part inside a radial `array`
+is a turbine or auger; amounts can be parameters.
+
+### Symmetry — the `mirror` modifier
+
+```json
+{ "type": "mirror", "name": "arms", "axis": "x",
+  "child": { "type": "capsule", "name": "arm", "radius": 0.2, "height": 1.5, "translate": [1, 0, 0] } }
+```
+
+Keeps the original and adds a reflected copy across the plane perpendicular to
+`axis`. Model one half, get both — the reflection's names are `_mirror`-
+suffixed (`arm` → `arm`, `arm_mirror`) and it renders as a proper solid.
+
+For multi-axis symmetry (e.g. 4-way), don't nest `mirror` inside `mirror` —
+the flat `_mirror` suffix collides, so it's rejected. Instead mirror once and
+wrap the result in a `group`, or give the inner parts distinct names.
 
 ### Composing complex models
 

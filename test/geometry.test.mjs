@@ -5,7 +5,7 @@
 
 import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
-import { tessellate, box, sphere, cylinder, torus, plane } from '../scripts/lib/geometry.mjs';
+import { tessellate, box, sphere, cylinder, torus, plane, capsule, tube, wedge, prism } from '../scripts/lib/geometry.mjs';
 
 const dimArb = fc.integer({ min: 1, max: 500 }).map((v) => v / 10); // 0.1..50
 
@@ -244,6 +244,130 @@ describe('plane (C14)', () => {
   });
 });
 
+describe('v0.3 compatibility (C64)', () => {
+  // @clause C64 — a blueprint using no v0.4 feature (no mirror, deform, or new
+  // primitive) prints byte-identically to its v0.3 output. The gear/showcase
+  // goldens were generated before v0.4; re-printing must still match.
+  it('the pre-v0.4 gear and showcase fixtures print byte-identically to their goldens', async () => {
+    const { composeScene } = await import('../scripts/lib/compose.mjs');
+    const { buildGltf } = await import('../scripts/lib/gltf.mjs');
+    const { readFileSync, existsSync } = await import('node:fs');
+    const { join, dirname } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const dir = dirname(fileURLToPath(import.meta.url));
+    const reader = (p) => (existsSync(p) ? readFileSync(p, 'utf8') : null);
+    for (const [fx, gold] of [
+      [['fixtures', 'gear', 'gear.blueprint.json'], 'gear.gltf'],
+      [['fixtures', 'showcase', 'showcase.blueprint.json'], 'showcase.gltf'],
+    ]) {
+      const res = composeScene(join(dir, ...fx), reader);
+      expect(res.ok).toBe(true);
+      expect(buildGltf(res.root).json).toBe(readFileSync(join(dir, 'goldens', gold), 'utf8'));
+    }
+  });
+});
+
+describe('capsule (C54)', () => {
+  // @clause C54
+  it('spans total height = height + 2·radius, radius on x/z, unit outward normals', () => {
+    const g = capsule(0.5, 2, 32, 8);
+    const { min, max } = bounds(g);
+    expect(max[1] - min[1]).toBeCloseTo(2 + 2 * 0.5, 9); // cylinder + two caps
+    expect(max[0]).toBeCloseTo(0.5, 9);
+    expect(max[2]).toBeCloseTo(0.5, 9);
+    checkNormalsUnit(g);
+    checkWindingAgreesWithNormals(g);
+    checkIndicesInRange(g);
+    expect(signedVolume(g)).toBeGreaterThan(0);
+  });
+
+  it('volume approaches cylinder + sphere from below (faceted under-estimate)', () => {
+    const [r, h] = [0.5, 2];
+    const g = capsule(r, h, 64, 16);
+    const exact = Math.PI * r * r * h + (4 / 3) * Math.PI * r ** 3;
+    expect(signedVolume(g)).toBeGreaterThan(exact * 0.97);
+    expect(signedVolume(g)).toBeLessThan(exact);
+  });
+});
+
+describe('tube (C54)', () => {
+  // @clause C54
+  it('is hollow: exact ±(height/2) and ±outerRadius bounds, volume = ring prism difference', () => {
+    const [ri, ro, h, n] = [0.5, 1, 2, 48];
+    const g = tube(ri, ro, h, n);
+    const { min, max } = bounds(g);
+    expect(min[1]).toBeCloseTo(-1, 9);
+    expect(max[1]).toBeCloseTo(1, 9);
+    expect(max[0]).toBeCloseTo(ro, 9);
+    checkNormalsUnit(g);
+    checkWindingAgreesWithNormals(g);
+    checkIndicesInRange(g);
+    // inscribed-polygon annulus prism: (outer poly − inner poly) area × height
+    const polyArea = (r) => 0.5 * n * r * r * Math.sin((2 * Math.PI) / n);
+    expect(signedVolume(g)).toBeCloseTo((polyArea(ro) - polyArea(ri)) * h, 8);
+  });
+
+  it('has an inner wall whose normals point inward (toward the axis)', () => {
+    const g = tube(0.5, 1, 2, 32);
+    // a vertex on the inner wall at radius 0.5 has a normal pointing to -radial
+    let foundInner = false;
+    for (let i = 0; i < g.positions.length; i += 3) {
+      const [x, , z] = [g.positions[i], g.positions[i + 1], g.positions[i + 2]];
+      const r = Math.hypot(x, z);
+      const dot = g.normals[i] * x + g.normals[i + 2] * z; // radial · normal
+      // inner-wall vertices: radius 0.5 with a radial (non-cap) normal
+      if (Math.abs(r - 0.5) < 1e-9 && Math.abs(dot) > 1e-6) {
+        expect(dot).toBeLessThan(0); // inner wall normal points inward
+        foundInner = true;
+      }
+    }
+    expect(foundInner).toBe(true);
+  });
+});
+
+describe('wedge (C54)', () => {
+  // @clause C54
+  it('is a right triangular prism: exact box bounds, exact half-box volume', () => {
+    const g = wedge([2, 1, 3]);
+    const { min, max } = bounds(g);
+    expect([max[0] - min[0], max[1] - min[1], max[2] - min[2]]).toEqual([2, 1, 3]);
+    expect(signedVolume(g)).toBeCloseTo(0.5 * 2 * 1 * 3, 12); // half the bounding box
+    checkNormalsUnit(g);
+    checkWindingAgreesWithNormals(g);
+    checkIndicesInRange(g);
+  });
+});
+
+describe('prism (C54)', () => {
+  // @clause C54
+  it('hexagonal prism: exact ±height/2 and hexagon bounds, exact closed-form volume', () => {
+    const g = prism(6, 1, 2);
+    const { min, max } = bounds(g);
+    expect(min[1]).toBeCloseTo(-1, 12);
+    expect(max[1]).toBeCloseTo(1, 12);
+    // hexagon of circumradius 1: width across flats = √3, across corners = 2
+    expect(max[0]).toBeCloseTo(1, 12);
+    // exact regular-polygon prism volume: n·½R²·sin(2π/n)·h
+    expect(signedVolume(g)).toBeCloseTo(6 * 0.5 * 1 * 1 * Math.sin((2 * Math.PI) / 6) * 2, 10);
+    checkNormalsUnit(g);
+    checkWindingAgreesWithNormals(g);
+    checkIndicesInRange(g);
+  });
+
+  it('a triangular prism (3 sides) is the minimum, with 3 flat side faces', () => {
+    const g = prism(3, 1, 1);
+    expect(signedVolume(g)).toBeCloseTo(3 * 0.5 * 1 * 1 * Math.sin((2 * Math.PI) / 3) * 1, 10);
+    checkWindingAgreesWithNormals(g);
+  });
+
+  it('more sides converge to a cylinder volume', () => {
+    const v = signedVolume(prism(64, 1, 2));
+    const cyl = Math.PI * 1 * 1 * 2;
+    expect(v).toBeGreaterThan(cyl * 0.99);
+    expect(v).toBeLessThan(cyl);
+  });
+});
+
 describe('tessellate dispatch', () => {
   it('routes every 3D primitive type and applies documented segment defaults', () => {
     expect(tessellate({ type: 'box', size: [1, 1, 1] }).positions.length / 3).toBe(24);
@@ -252,6 +376,14 @@ describe('tessellate dispatch', () => {
     expect(tessellate({ type: 'cone', radius: 1, height: 1 }).indices.length / 3).toBe(2 * 32);
     expect(tessellate({ type: 'torus', radius: 2, tube: 0.5 }).indices.length / 3).toBe(2 * 24 * 48);
     expect(tessellate({ type: 'plane', size: [1, 1] }).indices.length / 3).toBe(2);
+  });
+
+  it('routes the v0.4 primitives with their defaults', () => {
+    expect(tessellate({ type: 'capsule', radius: 0.5, height: 1 }).positions.length).toBeGreaterThan(0);
+    expect(tessellate({ type: 'tube', innerRadius: 0.5, outerRadius: 1, height: 1 }).positions.length).toBeGreaterThan(0);
+    expect(tessellate({ type: 'wedge', size: [1, 1, 1] }).positions.length / 3).toBe(18);
+    // prism(5): 5 side quads (2 tris each) + 2 fan caps (5 tris each) = 20
+    expect(tessellate({ type: 'prism', sides: 5, radius: 1, height: 1 }).indices.length / 3).toBe(5 * 2 + 2 * 5);
   });
 
   it('throws a named error for unknown types (never silent)', () => {

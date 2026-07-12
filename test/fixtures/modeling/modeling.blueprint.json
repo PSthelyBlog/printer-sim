@@ -1,0 +1,14 @@
+{
+  "blueprint": 1,
+  "name": "modeling",
+  "params": { "twist": 120, "legTaper": 0.5 },
+  "parts": [
+    { "type": "capsule", "name": "body", "radius": 0.5, "height": 1.2, "translate": [0, 1.2, 0], "material": { "color": "#c98a5e", "roughness": 0.7 } },
+    { "type": "tube", "name": "collar", "innerRadius": 0.4, "outerRadius": 0.55, "height": 0.2, "translate": [0, 1.9, 0], "material": { "color": "#d8c070", "metalness": 1, "roughness": 0.3 } },
+    { "type": "prism", "name": "hat", "sides": 6, "radius": 0.45, "height": 0.5, "translate": [0, 2.2, 0], "material": { "color": "#556b8a" } },
+    { "type": "box", "name": "spire", "size": [0.18, 1.4, 0.18], "translate": [0, 3.0, 0], "deform": [{ "twist": "twist", "axis": "y" }], "material": { "color": "#8a5566" } },
+    { "type": "mirror", "name": "legs", "axis": "x",
+      "child": { "type": "cylinder", "name": "leg", "radius": 0.12, "height": 1.1, "translate": [0.5, 0.55, 0], "deform": [{ "taper": "legTaper", "axis": "y" }], "material": { "color": "#6b7a55" } } },
+    { "type": "wedge", "name": "ramp", "size": [1.4, 0.3, 0.8], "translate": [0, 0.15, 1.5], "material": { "color": "#7a7a7a" } }
+  ]
+}

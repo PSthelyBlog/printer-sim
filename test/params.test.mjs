@@ -259,6 +259,24 @@ describe('substituteParams', () => {
     expect(out.parts[0].file).toBe('sub.json'); // file path never evaluated
   });
 
+  // @clause C30 (deform amounts are expressions), C62
+  it('substitutes deformer amounts and new-primitive dimensions from params', () => {
+    const { doc: out, errors } = substituteParams({
+      blueprint: 1, name: 'm', params: { tw: 90, ir: 0.3, n: 6 },
+      parts: [
+        { type: 'box', name: 'b', size: [1, 1, 1], deform: [{ twist: 'tw * 0.5', axis: 'y' }, { taper: 'ir + 0.2' }] },
+        { type: 'tube', name: 't', innerRadius: 'ir', outerRadius: 'ir * 2', height: 1 },
+        { type: 'prism', name: 'p', sides: 'n', radius: 1, height: 1 },
+        { type: 'mirror', name: 'mi', axis: 'x', child: { type: 'cone', name: 'c', radius: 'ir', height: 'tw / 90' } },
+      ],
+    });
+    expect(errors).toEqual([]);
+    expect(out.parts[0].deform).toEqual([{ twist: 45, axis: 'y' }, { taper: 0.5 }]);
+    expect(out.parts[1]).toMatchObject({ innerRadius: 0.3, outerRadius: 0.6 });
+    expect(out.parts[2].sides).toBe(6);
+    expect(out.parts[3].child).toMatchObject({ radius: 0.3, height: 1 });
+  });
+
   // @clause C36
   it('a blueprint with no params and no expressions passes through unchanged', () => {
     const plain = {

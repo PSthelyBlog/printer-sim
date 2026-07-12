@@ -30,8 +30,11 @@ The blueprint format, primitives, and composition rules are documented in the
    blueprints, `--param name=value` to override declared parameters,
    `--preview` to also emit a double-clickable HTML viewer. For anything
    regular and repeated (gear teeth, fence pickets, a grid of crates), use an
-   `array` part rather than copy-pasting — see the skill. If the user asks to
-   "see" the model, print with `--preview` and point them at the HTML file.
+   `array` part rather than copy-pasting; for symmetric models use a `mirror`;
+   to shape a part (twisted column, tapered leg, bent pipe) add a `deform`;
+   and reach for the `capsule`/`tube`/`wedge`/`prism` primitives — see the
+   skill. If the user asks to "see" the model, print with `--preview` and
+   point them at the HTML file.
 
 4. **Self-repair.** If the printer rejects the blueprint (exit 1), the stderr
    names the JSON path and violated constraint for every offense. Fix the

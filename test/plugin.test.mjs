@@ -93,4 +93,16 @@ describe('documented conventions (C19)', () => {
     expect(cmd).toContain('array');
     expect(cmd).toContain('.glb');
   });
+
+  // @clause C51, C54, C55 — the v0.4.0 surfaces must be taught too
+  it('skill and command document mirror, deformers, and the new primitives', () => {
+    const skill = read('skills/blueprint-authoring/SKILL.md');
+    for (const marker of ['mirror', 'deform', 'twist', 'taper', 'bend', 'capsule', 'tube', 'wedge', 'prism']) {
+      expect(skill, `skill missing ${marker}`).toContain(marker);
+    }
+    const cmd = read('commands/print.md');
+    for (const marker of ['mirror', 'deform', 'capsule']) {
+      expect(cmd, `command missing ${marker}`).toContain(marker);
+    }
+  });
 });

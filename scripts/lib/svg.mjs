@@ -27,6 +27,8 @@ export function buildSvg(root) {
         errors.push({ part: node.name, message: `3D part type "${part.type}" cannot print to SVG — only flat 2D shapes can` });
       } else if (part.extrude !== undefined) {
         errors.push({ part: node.name, message: 'extruded shapes cannot print to SVG — remove "extrude" for a flat print' });
+      } else if (Array.isArray(part.deform) && part.deform.length > 0) {
+        errors.push({ part: node.name, message: 'deformed shapes cannot print to SVG — a deformer reshapes 3D geometry the flat outline cannot represent' });
       } else if (
         Math.abs(world[2]) > FLAT_EPSILON || Math.abs(world[6]) > FLAT_EPSILON ||
         Math.abs(world[14]) > FLAT_EPSILON

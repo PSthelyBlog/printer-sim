@@ -7,17 +7,25 @@ export { TYPE_FIELDS };
 
 export const PART_TYPES = [
   'box', 'sphere', 'cylinder', 'cone', 'torus', 'plane',
-  'polygon', 'circle', 'roundedRect', 'group', 'ref', 'array',
+  'polygon', 'circle', 'roundedRect',
+  'capsule', 'tube', 'wedge', 'prism',
+  'group', 'ref', 'array', 'mirror',
 ];
 
 export const ARRAY_MODES = ['linear', 'grid', 'radial'];
+export const DEFORM_KINDS = ['twist', 'taper', 'bend'];
 const AXES = ['x', 'y', 'z'];
 
 const COMMON_FIELDS = ['type', 'name', 'translate', 'rotate', 'scale'];
 
-// material renders only on mesh parts; on group/ref it would be a silent
-// no-op, so it is rejected there as an unknown field (C2's principle).
-const MATERIAL_TYPES = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'plane', 'polygon', 'circle', 'roundedRect'];
+// Mesh parts (primitives + 2D shapes) render geometry, so they alone accept a
+// `material` and a `deform` — on a group/ref/array/mirror those would be
+// silent no-ops, rejected as unknown fields (C2's principle; deform C59).
+const MESH_PART_TYPES = [
+  'box', 'sphere', 'cylinder', 'cone', 'torus', 'plane',
+  'polygon', 'circle', 'roundedRect', 'capsule', 'tube', 'wedge', 'prism',
+];
+const MATERIAL_TYPES = MESH_PART_TYPES;
 
 const TYPE_FIELDS = {
   box: ['size'],
@@ -29,9 +37,14 @@ const TYPE_FIELDS = {
   polygon: ['points', 'extrude'],
   circle: ['radius', 'segments', 'extrude'],
   roundedRect: ['size', 'cornerRadius', 'cornerSegments', 'extrude'],
+  capsule: ['radius', 'height', 'radialSegments', 'capSegments'],
+  tube: ['innerRadius', 'outerRadius', 'height', 'radialSegments'],
+  wedge: ['size'],
+  prism: ['sides', 'radius', 'height'],
   group: ['children'],
   ref: ['file', 'params'],
   array: ['mode', 'child', 'count', 'offset', 'counts', 'spacing', 'radius', 'axis', 'angle', 'orient'],
+  mirror: ['axis', 'child'],
 };
 
 // C17: a property explicitly set to null is treated as absent.
@@ -89,7 +102,13 @@ function validatePart(part, path, errors) {
     return;
   }
   const hasMaterial = MATERIAL_TYPES.includes(part.type);
-  const allowed = [...COMMON_FIELDS, ...(hasMaterial ? ['material'] : []), ...TYPE_FIELDS[part.type]];
+  const isMesh = MESH_PART_TYPES.includes(part.type);
+  const allowed = [
+    ...COMMON_FIELDS,
+    ...(hasMaterial ? ['material'] : []),
+    ...(isMesh ? ['deform'] : []), // C59: deformers only on mesh parts
+    ...TYPE_FIELDS[part.type],
+  ];
   for (const key of Object.keys(part)) {
     if (!allowed.includes(key)) {
       errors.push({ path: `${path}.${key}`, message: `unknown field for type "${part.type}" (allowed: ${allowed.join(', ')})` });
@@ -102,6 +121,7 @@ function validatePart(part, path, errors) {
   checkVec3(part.rotate, `${path}.rotate`, errors, {});
   checkVec3(part.scale, `${path}.scale`, errors, { positive: true });
   if (hasMaterial && part.material !== undefined) checkMaterial(part.material, `${path}.material`, errors);
+  if (isMesh && part.deform !== undefined) checkDeform(part.deform, `${path}.deform`, errors);
 
   const dim = (field) => checkDimension(part[field], `${path}.${field}`, errors, field in requiredOf(part.type));
   const seg = (field, min, max) => checkSegments(part[field], `${path}.${field}`, errors, min, max);
@@ -129,6 +149,31 @@ function validatePart(part, path, errors) {
       break;
     case 'plane':
       checkSizeVec(part.size, `${path}.size`, errors, 2);
+      break;
+    case 'capsule':
+      dim('radius');
+      dim('height');
+      seg('radialSegments', 3, 256);
+      seg('capSegments', 1, 64);
+      break;
+    case 'tube':
+      checkDimension(part.innerRadius, `${path}.innerRadius`, errors, true);
+      checkDimension(part.outerRadius, `${path}.outerRadius`, errors, true);
+      dim('height');
+      seg('radialSegments', 3, 256);
+      if (isFiniteNumber(part.innerRadius) && isFiniteNumber(part.outerRadius) && part.innerRadius >= part.outerRadius) {
+        errors.push({ path: `${path}.innerRadius`, message: 'must be less than outerRadius' });
+      }
+      break;
+    case 'wedge':
+      checkSizeVec(part.size, `${path}.size`, errors, 3);
+      break;
+    case 'prism':
+      if (!Number.isInteger(part.sides) || part.sides < 3) {
+        errors.push({ path: `${path}.sides`, message: 'must be an integer greater than or equal to 3' });
+      }
+      dim('radius');
+      dim('height');
       break;
     case 'polygon':
       checkPoints(part.points, `${path}.points`, errors);
@@ -182,7 +227,53 @@ function validatePart(part, path, errors) {
     case 'array':
       validateArray(part, path, errors);
       break;
+    case 'mirror':
+      if (part.axis === undefined) {
+        errors.push({ path: `${path}.axis`, message: 'required field is missing (x, y, or z)' });
+      } else if (!AXES.includes(part.axis)) {
+        errors.push({ path: `${path}.axis`, message: 'must be one of: x, y, z' });
+      }
+      if (part.child === undefined) {
+        errors.push({ path: `${path}.child`, message: 'required field is missing (the part to mirror)' });
+      } else {
+        validatePart(part.child, `${path}.child`, errors);
+      }
+      break;
   }
+}
+
+// C55–C61: a deformer list; each entry names exactly one kind (twist/taper/
+// bend) with a finite amount, plus an optional axis. Unknown kinds, missing
+// amounts, and non-finite amounts are rejections at the entry's path.
+function checkDeform(deform, path, errors) {
+  if (!Array.isArray(deform)) {
+    errors.push({ path, message: 'must be an array of deformers (e.g. [{ "twist": 90, "axis": "y" }])' });
+    return;
+  }
+  deform.forEach((d, i) => {
+    const p = `${path}[${i}]`;
+    if (!isObject(d)) {
+      errors.push({ path: p, message: 'must be an object naming one deformer (twist, taper, or bend)' });
+      return;
+    }
+    const kinds = DEFORM_KINDS.filter((k) => k in d);
+    if (kinds.length !== 1) {
+      errors.push({ path: p, message: `must name exactly one of: ${DEFORM_KINDS.join(', ')}` });
+      return;
+    }
+    const kind = kinds[0];
+    if (!isFiniteNumber(d[kind])) {
+      errors.push({ path: `${p}.${kind}`, message: 'must be a finite number' });
+    }
+    for (const key of Object.keys(d)) {
+      if (key !== kind && key !== 'axis') {
+        errors.push({ path: `${p}.${key}`, message: `unknown field for a ${kind} deformer (allowed: ${kind}, axis)` });
+      }
+    }
+    if (d.axis !== undefined && !AXES.includes(d.axis)) {
+      errors.push({ path: `${p}.axis`, message: 'must be one of: x, y, z' });
+    }
+  });
 }
 
 // C37–C45: an array repeats its child; per-mode fields are validated with
@@ -256,6 +347,9 @@ function requiredOf(type) {
     cone: { radius: true, height: true },
     torus: { radius: true, tube: true },
     circle: { radius: true },
+    capsule: { radius: true, height: true },
+    tube: { height: true },
+    prism: { radius: true, height: true },
   }[type] ?? {};
 }
 

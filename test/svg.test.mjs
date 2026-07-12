@@ -99,6 +99,14 @@ describe('flatness rejections (C24)', () => {
     expect(result.errors[0].part).toBe('sheet');
   });
 
+  // @clause C24, C59 — a deformer reshapes 3D geometry the flat outline can't show
+  it('a deformed 2D shape is rejected naming the part', () => {
+    const result = buildSvg(scene([{ type: 'circle', name: 'warped', radius: 1, deform: [{ twist: 30, axis: 'z' }] }]));
+    expect(result.ok).toBe(false);
+    expect(result.errors[0].part).toBe('warped');
+    expect(result.errors[0].message).toMatch(/deformed/);
+  });
+
   it('z-rotations and in-plane group transforms stay legal', () => {
     const result = buildSvg(scene([{
       type: 'group', name: 'g', translate: [4, -2, 0], rotate: [0, 0, -80],

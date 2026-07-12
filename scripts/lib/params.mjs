@@ -151,6 +151,7 @@ export const SCALAR_FIELDS = [
   'radius', 'height', 'tube', 'extrude', 'cornerRadius',
   'widthSegments', 'heightSegments', 'radialSegments', 'tubularSegments',
   'segments', 'cornerSegments',
+  'innerRadius', 'outerRadius', 'sides', 'capSegments', // new primitives
   'count', 'angle', // array modifiers
 ];
 export const VEC_FIELDS = ['translate', 'rotate', 'scale', 'size', 'offset', 'counts', 'spacing'];
@@ -218,10 +219,21 @@ function substitutePart(part, path, evalAt) {
   if (Array.isArray(out.children)) {
     out.children = out.children.map((child, i) => substitutePart(child, `${path}.children[${i}]`, evalAt));
   }
-  // an array modifier's child is a nested part — recurse so its expressions
-  // evaluate in this same scope
-  if (out.type === 'array' && out.child !== undefined) {
+  // an array or mirror modifier's child is a nested part — recurse so its
+  // expressions evaluate in this same scope
+  if ((out.type === 'array' || out.type === 'mirror') && out.child !== undefined) {
     out.child = substitutePart(out.child, `${path}.child`, evalAt);
+  }
+  // deformer amounts (twist/taper/bend) may be expressions
+  if (Array.isArray(out.deform)) {
+    out.deform = out.deform.map((d, i) => {
+      if (d === null || typeof d !== 'object' || Array.isArray(d)) return d;
+      const nd = { ...d };
+      for (const kind of ['twist', 'taper', 'bend']) {
+        if (kind in nd) nd[kind] = evalAt(nd[kind], `${path}.deform[${i}].${kind}`);
+      }
+      return nd;
+    });
   }
   return out;
 }

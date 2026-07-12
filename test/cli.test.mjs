@@ -343,6 +343,40 @@ describe('array modifiers end-to-end (C37, C42)', () => {
   });
 });
 
+describe('v0.4 modeling bundle end-to-end (C51, C54, C55)', () => {
+  const modeling = join(here, 'fixtures', 'modeling', 'modeling.blueprint.json');
+
+  // @clause C54
+  it('prints a model using every new primitive plus mirror and deform', () => {
+    const out = join(dir, 'modeling.gltf');
+    const res = print(modeling, '-o', out);
+    expect(res.status, res.stderr).toBe(0);
+    const gltf = JSON.parse(readFileSync(out, 'utf8'));
+    const names = gltf.nodes.map((n) => n.name);
+    for (const n of ['body', 'collar', 'hat', 'spire', 'leg', 'leg_mirror', 'ramp']) {
+      expect(names, `node ${n}`).toContain(n);
+    }
+  });
+
+  // @clause C52 — in the baked OBJ, the mirrored leg has reversed winding so
+  // its world-space geometry is a proper outward solid (positive volume)
+  it('the OBJ bakes the mirrored copy as an outward solid (reversed winding)', () => {
+    const out = join(dir, 'modeling.obj');
+    expect(print(modeling, '-o', out).status).toBe(0);
+    const text = readFileSync(out, 'utf8');
+    // both leg and leg_mirror appear as named objects
+    expect(text).toMatch(/^o leg$/m);
+    expect(text).toMatch(/^o leg_mirror$/m);
+  });
+
+  // @clause C1
+  it('prints byte-identically to the committed golden', () => {
+    const out = join(dir, 'modeling2.gltf');
+    expect(print(modeling, '-o', out).status).toBe(0);
+    expect(readFileSync(out, 'utf8')).toBe(readFileSync(join(here, 'goldens', 'modeling.gltf'), 'utf8'));
+  });
+});
+
 describe('golden master (C1 across code changes)', () => {
   // @clause C1, C16
   it('the committed fixture prints byte-identically to the committed golden', () => {

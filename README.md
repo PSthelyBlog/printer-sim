@@ -52,7 +52,9 @@ numeric defaults and use arithmetic expressions (`"height * 0.9"`) in any
 numeric field — override per print with `--param height=3`, or per sub-model
 instance via `ref` params. Repeat a part with an **`array`** modifier —
 `linear`, `grid`, or `radial` (gear teeth, fences, bolt circles) — one edit
-scales the count.
+scales the count. Reflect a part with a **`mirror`** for symmetry, and shape
+one with a **`deform`** — `twist`, `taper`, or `bend` (a twisted, tapered
+part in a radial array is a turbine or auger).
 
 ## Blueprint at a glance
 
@@ -67,8 +69,9 @@ scales the count.
 }
 ```
 
-Primitives: `box, sphere, cylinder, cone, torus, plane` · 2D (flat or
-extruded): `polygon, circle, roundedRect` · structure: `group, ref, array`.
+Primitives: `box, sphere, cylinder, cone, torus, plane, capsule, tube, wedge,
+prism` · 2D (flat or extruded): `polygon, circle, roundedRect` · structure:
+`group, ref, array, mirror` · shaping: `deform` (twist/taper/bend).
 Conventions: meters, +Y up, degrees, XYZ rotation order — all matching
 Three.js defaults. Full reference: `skills/blueprint-authoring/SKILL.md`.
 
@@ -76,7 +79,7 @@ Three.js defaults. Full reference: `skills/blueprint-authoring/SKILL.md`.
 
 ```bash
 npm install        # dev-only deps (vitest, fast-check, Stryker, three for tests)
-npm test           # 252 oracles: analytic geometry, differential-vs-Three.js,
+npm test           # 311 oracles: analytic geometry, differential-vs-Three.js,
                    # property-based, golden masters, GLTFLoader integration
 npm run mutation   # StrykerJS over scripts/lib — the falsifiability gate
 ```
@@ -84,9 +87,9 @@ npm run mutation   # StrykerJS over scripts/lib — the falsifiability gate
 The engine itself has **zero runtime dependencies**; `three` is used only in
 tests as the independent oracle. Development followed an intent-contract
 workflow: every behavioral promise (byte-determinism, path-precise
-rejections, name-preserving scene graphs, cycle detection, array expansion
-bounds, …) is enforced by a `@clause`-tagged test, and the suite is held
-falsifiable by mutation testing (score ≥ 80 gate).
+rejections, correct deformed normals, mirror solidity, array bounds, …) is
+enforced by a `@clause`-tagged test, and the suite is held falsifiable by
+mutation testing (score ≥ 80 gate).
 
 ## License
 

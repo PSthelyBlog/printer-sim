@@ -61,7 +61,8 @@ export function box([w, h, d]) {
   const hy = h / 2;
   const hz = d / 2;
   // [normal, tangent u, tangent v, half-extent along u, half-extent along v]
-  // chosen so that u x v = normal (CCW from outside).
+  // chosen so that u x v = normal (CCW from outside). These fix the vertex
+  // POSITIONS, normals, and winding and must not change (C12; C95 byte-compat).
   const faces = [
     [[1, 0, 0], [0, 1, 0], [0, 0, 1], hy, hz],
     [[-1, 0, 0], [0, 0, 1], [0, 1, 0], hz, hy],
@@ -70,13 +71,28 @@ export function box([w, h, d]) {
     [[0, 0, 1], [1, 0, 0], [0, 1, 0], hx, hy],
     [[0, 0, -1], [0, 1, 0], [1, 0, 0], hy, hx],
   ];
+  // The UV frame is DECOUPLED from the winding tangents so texture orientation
+  // is consistent across faces (C80): image "up" (v) is world +Y on all four
+  // side faces (−Z on the top cap, +Z on the bottom), and image "right" (u) is
+  // uAxis = vAxis × normal so the mapping isn't mirrored for a viewer outside
+  // the face. Deriving UVs from the winding tangents instead (the pre-0.6.1
+  // behavior) mapped image-up to a horizontal world axis on the +x and −z
+  // faces, rotating a texture 90° on two of the four sides.
+  const half = [hx, hy, hz];
+  const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  // image-up per face: world +Y on the sides; on a horizontal face pick ∓Z
+  const upFor = (n) => (n[1] !== 0 ? (n[1] > 0 ? [0, 0, -1] : [0, 0, 1]) : [0, 1, 0]);
   const positions = [];
   const normals = [];
   const uvs = [];
   const indices = [];
-  const half = [hx, hy, hz];
   for (const [n, u, v, hu, hv] of faces) {
     const c = n.map((k, i) => k * half[i]);
+    const vAxis = upFor(n);
+    const uAxis = cross3(vAxis, n);
+    const halfU = Math.abs(dot3(uAxis, half));
+    const halfV = Math.abs(dot3(vAxis, half));
     const corners = [
       [-hu, -hv],
       [hu, -hv],
@@ -85,10 +101,12 @@ export function box([w, h, d]) {
     ];
     const base = positions.length / 3;
     for (const [du, dv] of corners) {
-      positions.push(c[0] + u[0] * du + v[0] * dv, c[1] + u[1] * du + v[1] * dv, c[2] + u[2] * du + v[2] * dv);
+      const off = [u[0] * du + v[0] * dv, u[1] * du + v[1] * dv, u[2] * du + v[2] * dv];
+      positions.push(c[0] + off[0], c[1] + off[1], c[2] + off[2]);
       normals.push(n[0], n[1], n[2]);
-      // each face covers the full unit square, corners exactly {0,1}² (C80)
-      uvs.push((du / hu + 1) / 2, 1 - (dv / hv + 1) / 2);
+      // each face covers the full unit square, corners exactly {0,1}², oriented
+      // by (uAxis, vAxis) so world-up reads as image-up on every side (C80)
+      uvs.push((dot3(off, uAxis) / halfU + 1) / 2, 1 - (dot3(off, vAxis) / halfV + 1) / 2);
     }
     indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }

@@ -260,7 +260,8 @@ revolved surfaces:
 
 | surface | mapping |
 |---|---|
-| `box` / `wedge` faces, `prism` sides | each face covers the full image |
+| `box` faces | each face covers the full image, oriented so the image top is world **+Y** on all four side faces (a texture reads upright all the way around, not rotated on the +x/−z faces); the top cap's image-up is −Z, the bottom's is +Z |
+| `wedge` faces, `prism` sides | each face covers the full image |
 | `sphere` | u = longitude from +x toward +z; v = 0 at the +y pole |
 | `cylinder` / `cone` / `tube` walls | u wraps the circumference; v = 0 top → 1 bottom |
 | flat caps + `circle` | the disc inscribed in the image square |

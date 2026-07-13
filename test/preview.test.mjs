@@ -69,6 +69,18 @@ describe('page structure (C28)', () => {
     expect(html).toContain('GLTFLoader');
   });
 
+  // @clause C28 — a PBR environment so metallic materials (metalness > 0)
+  // reflect something instead of rendering black in the preview
+  it('installs a neutral PMREM environment for PBR reflectance', () => {
+    expect(html).toContain('RoomEnvironment');
+    expect(html).toContain('PMREMGenerator');
+    expect(html).toContain('scene.environment');
+    // the addon import still resolves through the pinned CDN importmap, adding
+    // no new external origin (C27)
+    const urls = [...html.matchAll(/https:\/\/[^"' ]+/g)].map((m) => m[0]);
+    for (const url of urls) expect(url).toContain(`three@${THREE_VERSION}`);
+  });
+
   it('escapes the title and leaves no template residue', () => {
     expect(html).toContain('my &lt;model&gt; &amp; co');
     expect(html).not.toContain('my <model>');

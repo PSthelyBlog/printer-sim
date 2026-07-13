@@ -88,7 +88,7 @@ Three.js defaults. Full reference: `skills/blueprint-authoring/SKILL.md`.
 
 ```bash
 npm install        # dev-only deps (vitest, fast-check, Stryker, three for tests)
-npm test           # 441 oracles: analytic geometry, differential-vs-Three.js,
+npm test           # 444 oracles: analytic geometry, differential-vs-Three.js,
                    # property-based, golden masters, GLTFLoader integration
 npm run mutation   # StrykerJS over scripts/lib — the falsifiability gate
 ```

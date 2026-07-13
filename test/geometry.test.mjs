@@ -496,16 +496,67 @@ describe('UV census (C80, C81)', () => {
 
 describe('UV parameterizations are the closed forms (C80)', () => {
   // @clause C80
-  it('box: every face covers the unit square with corners exactly {0,1}²', () => {
+  it('box: every face covers the unit square with all four corners of {0,1}²', () => {
     fc.assert(
       fc.property(dimArb, dimArb, dimArb, (w, h, d) => {
         const geom = box([w, h, d]);
         for (let f = 0; f < 6; f++) {
           const got = [0, 1, 2, 3].map((k) => uvAt(geom, f * 4 + k));
-          expect(got).toEqual([[0, 1], [1, 1], [1, 0], [0, 0]]);
+          // the four corners hit all of {0,1}² exactly once (a bijection) — the
+          // per-corner ORDER is the orientation, asserted separately below
+          expect([...got].sort().map((p) => p.join())).toEqual([[0, 0], [0, 1], [1, 0], [1, 1]].map((p) => p.join()));
         }
       }),
     );
+  });
+
+  // @clause C80 — texture ORIENTATION is consistent across faces: image "up"
+  // (decreasing v) is world +Y on all four side faces (−Z on the top cap, +Z
+  // on the bottom), and image "right" (increasing u) is uAxis = vAxis × normal.
+  // Independent of the tessellator's winding tangents — a box textured with a
+  // pattern reads upright on every side, not rotated 90° on +x/−z (the 0.6.1 fix).
+  it('box: image-up tracks the documented world axis on every face, unmirrored', () => {
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    fc.assert(
+      fc.property(dimArb, dimArb, dimArb, (w, h, d) => {
+        const geom = box([w, h, d]);
+        const half = [w / 2, h / 2, d / 2];
+        for (let f = 0; f < 6; f++) {
+          const n = posAt(geom, f * 4 + 0).map((_, k) => geom.normals[(f * 4) * 3 + k]);
+          const vAxis = n[1] !== 0 ? (n[1] > 0 ? [0, 0, -1] : [0, 0, 1]) : [0, 1, 0];
+          const uAxis = cross(vAxis, n);
+          const halfU = Math.abs(dot(uAxis, half));
+          const halfV = Math.abs(dot(vAxis, half));
+          const c = n.map((k, i) => k * half[i]);
+          for (let k = 0; k < 4; k++) {
+            const p = posAt(geom, f * 4 + k);
+            const off = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+            const [u, v] = uvAt(geom, f * 4 + k);
+            expect(Math.abs(u - (dot(off, uAxis) / halfU + 1) / 2), `face ${f} u`).toBeLessThan(1e-12);
+            expect(Math.abs(v - (1 - (dot(off, vAxis) / halfV + 1) / 2)), `face ${f} v`).toBeLessThan(1e-12);
+          }
+        }
+      }),
+    );
+  });
+
+  // @clause C80 — the load-bearing user property stated implementation-free:
+  // on all four upright (side) faces the top-of-image (v→0) is the +Y end.
+  it('box: on every side face the higher-Y vertices sit at the image top', () => {
+    const geom = box([2, 3, 4]);
+    for (let f = 0; f < 6; f++) {
+      const ny = geom.normals[(f * 4) * 3 + 1];
+      if (ny !== 0) continue; // caps have no "up"
+      let hi = f * 4;
+      let lo = f * 4;
+      for (let i = f * 4; i < f * 4 + 4; i++) {
+        if (posAt(geom, i)[1] > posAt(geom, hi)[1]) hi = i;
+        if (posAt(geom, i)[1] < posAt(geom, lo)[1]) lo = i;
+      }
+      expect(uvAt(geom, hi)[1], `face ${f} top`).toBe(0); // highest Y → image top
+      expect(uvAt(geom, lo)[1], `face ${f} bottom`).toBe(1);
+    }
   });
 
   // @clause C80

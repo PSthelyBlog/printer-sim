@@ -41,12 +41,14 @@ needed — the engine has zero runtime dependencies.
 |---|---|
 | `/print <description>` | command: request → blueprint(s) → printed asset → integration snippet |
 | `blueprint-authoring` skill | teaches Claude the format, conventions, and workflow |
-| `scripts/print.mjs` | the printer CLI: `node scripts/print.mjs <blueprint> [-o out.gltf\|.glb\|.obj\|.svg] [--param name=value]... [--preview]` |
+| `scripts/print.mjs` | the printer CLI: `node scripts/print.mjs <blueprint> [-o out.gltf\|.glb\|.obj\|.svg\|.stl] [--param name=value]... [--preview]` |
 | `scripts/lib/` | the engine: params → validate → compose → tessellate → export |
 
 Output formats follow the output extension: **glTF 2.0** (default), **GLB**
 (binary glTF), **OBJ** (geometry-only, world-space baked), **SVG** (flat 2D
-blueprints; +y renders up). `--preview` also writes a double-clickable HTML
+blueprints; +y renders up), and **STL** (for 3D printing — binary by default,
+`--stl-ascii` for the text form; geometry only, meter-space, so scale ×1000 in
+your slicer for mm). `--preview` also writes a double-clickable HTML
 viewer with the model embedded. Blueprints can declare `"params"` with
 numeric defaults and use arithmetic expressions (`"height * 0.9"`) in any
 numeric field — override per print with `--param height=3`, or per sub-model
@@ -88,7 +90,7 @@ Three.js defaults. Full reference: `skills/blueprint-authoring/SKILL.md`.
 
 ```bash
 npm install        # dev-only deps (vitest, fast-check, Stryker, three for tests)
-npm test           # 444 oracles: analytic geometry, differential-vs-Three.js,
+npm test           # 465 oracles: analytic geometry, differential-vs-Three.js,
                    # property-based, golden masters, GLTFLoader integration
 npm run mutation   # StrykerJS over scripts/lib — the falsifiability gate
 ```

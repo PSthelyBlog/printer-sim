@@ -11,14 +11,16 @@ import { composeScene } from './lib/compose.mjs';
 import { buildGltf } from './lib/gltf.mjs';
 import { buildGlb } from './lib/glb.mjs';
 import { buildObj } from './lib/obj.mjs';
+import { buildStl } from './lib/stl.mjs';
 import { buildSvg } from './lib/svg.mjs';
 import { buildPreview } from './lib/preview.mjs';
 
-const usage = 'usage: node print.mjs <blueprint.json> [-o <out.gltf|.glb|.obj|.svg>] [--param name=value]... [--preview]';
+const usage = 'usage: node print.mjs <blueprint.json> [-o <out.gltf|.glb|.obj|.svg|.stl>] [--param name=value]... [--preview] [--stl-ascii]';
 const args = process.argv.slice(2);
 let input = null;
 let output = null;
 let preview = false;
+let stlAscii = false;
 const params = {};
 let argError = null;
 for (let i = 0; i < args.length && argError === null; i++) {
@@ -27,6 +29,8 @@ for (let i = 0; i < args.length && argError === null; i++) {
     if (output === undefined) argError = 'missing value after -o';
   } else if (args[i] === '--preview') {
     preview = true;
+  } else if (args[i] === '--stl-ascii') {
+    stlAscii = true;
   } else if (args[i] === '--param') {
     const kv = args[++i];
     const m = kv === undefined ? null : /^([A-Za-z_][A-Za-z0-9_]*)=(-?[0-9]*\.?[0-9]+)$/.exec(kv);
@@ -45,14 +49,15 @@ if (argError !== null || !input) {
 }
 if (output === null) output = input.replace(/(\.blueprint)?\.json$/, '') + '.gltf';
 
-// C20/C46: format follows the output extension
-const extMatch = /\.(gltf|glb|obj|svg)$/.exec(output);
+// C20/C46/C96: format follows the output extension
+const extMatch = /\.(gltf|glb|obj|svg|stl)$/.exec(output);
 if (extMatch === null) {
-  console.error(`error: ${output}: $: unsupported output extension — use .gltf, .glb, .obj, or .svg`);
+  console.error(`error: ${output}: $: unsupported output extension — use .gltf, .glb, .obj, .svg, or .stl`);
   process.exit(1);
 }
 const format = extMatch[1];
 if (preview && format !== 'gltf') {
+  // C107: --preview is glTF-only; combined with .stl (or .glb/.obj/.svg) it is a rejection
   console.error(`error: ${output}: $: --preview is only available for glTF output, not .${format}`);
   process.exit(1);
 }
@@ -99,6 +104,8 @@ try {
   } else if (format === 'obj') {
     printed = buildObj(result.root);
     printed.content = printed.text;
+  } else if (format === 'stl') {
+    printed = buildStl(result.root, { ascii: stlAscii }); // content is a Buffer (binary) or string (ASCII)
   } else {
     const svg = buildSvg(result.root);
     if (!svg.ok) {

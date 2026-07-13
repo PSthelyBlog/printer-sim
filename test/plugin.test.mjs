@@ -154,3 +154,25 @@ describe('textures are taught (v0.6 surfaces)', () => {
     for (const p of ['checker', 'stripes', 'gradient', 'noise']) expect(cmd).toContain(p);
   });
 });
+
+// --- v0.7: STL is taught in BOTH plugin surfaces --------------------------------
+
+describe('STL export is taught (v0.7 surfaces)', () => {
+  // @clause C96, C102, C105
+  it('the skill documents .stl, the --stl-ascii flag, geometry-only, and the meters→mm unit note', () => {
+    const skill = read('skills/blueprint-authoring/SKILL.md');
+    expect(skill).toContain('.stl');
+    expect(skill).toContain('--stl-ascii');
+    expect(skill.toLowerCase()).toContain('slicer'); // the 3D-printing context
+    expect(skill).toMatch(/\bmeters?\b/); // the unit gap is stated
+    expect(skill).toMatch(/1000|mm/); // and how to bridge it (scale to mm)
+  });
+
+  // @clause C96, C105
+  it('the /print command mentions .stl and the unit note', () => {
+    const cmd = read('commands/print.md');
+    expect(cmd).toContain('.stl');
+    expect(cmd).toContain('--stl-ascii');
+    expect(cmd).toMatch(/1000|mm/);
+  });
+});

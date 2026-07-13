@@ -15,16 +15,27 @@ blueprint and reprinting, never by editing the printed file.
 ## Printing
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/print.mjs" <blueprint.json> [-o <output>] [--param name=value]... [--preview]
+node "${CLAUDE_PLUGIN_ROOT}/scripts/print.mjs" <blueprint.json> [-o <output>] [--param name=value]... [--preview] [--stl-ascii]
 ```
 
 The output format follows the output extension: `.gltf` (default), `.glb`
 (binary glTF, single compact file), `.obj` (geometry-only Wavefront,
-world-space baked, for DCC/tooling interchange), or `.svg` (flat 2D
+world-space baked, for DCC/tooling interchange), `.svg` (flat 2D
 blueprints only — any 3D or extruded part is a rejection naming it; blueprint
-+y renders up). `--preview` (glTF only) writes an extra `<output>.html` that
-renders the model with orbit controls when opened straight from disk — model
-embedded, Three.js from CDN.
++y renders up), or `.stl` (for 3D printing — see below). `--preview` (glTF
+only) writes an extra `<output>.html` that renders the model with orbit
+controls when opened straight from disk — model embedded, Three.js from CDN.
+
+**STL for 3D printing.** `-o model.stl` writes STL — the format every slicer
+(Cura, PrusaSlicer, Bambu Studio) imports. Binary by default (compact);
+`--stl-ascii` writes the human-readable/diff-able ASCII form. STL is baked
+world-space triangles with outward per-facet normals — geometry only, no
+materials/textures/colors (like OBJ). **Units:** STL is unitless and slicers
+assume millimeters, but blueprints are in **meters** — a 1-meter box imports
+as 1 mm, so **scale it ×1000 in your slicer** (or model in the size you want
+the number to mean). A blueprint that removes nothing prints byte-identical
+STL every time. `--preview` is glTF-only, so combining it with `.stl` is a
+rejection.
 
 Project convention: blueprints under `blueprints/<model>/`, printed assets
 under `assets/<model>/` (generated — safe to gitignore).

@@ -27,8 +27,10 @@ The blueprint format, primitives, and composition rules are documented in the
    Blueprints live in `blueprints/`, printed assets in `assets/` — sources you
    edit vs generated files you load. Variants: `-o <model>.glb` for binary
    glTF, `-o <model>.obj` for Wavefront OBJ, `-o <model>.svg` for flat 2D
-   blueprints, `--param name=value` to override declared parameters,
-   `--preview` to also emit a double-clickable HTML viewer. For anything
+   blueprints, `-o <model>.stl` for 3D printing (binary; add `--stl-ascii` for
+   the text form — geometry only, and note STL is meter-space so scale ×1000
+   in your slicer for mm), `--param name=value` to override declared
+   parameters, `--preview` to also emit a double-clickable HTML viewer. For anything
    regular and repeated (gear teeth, fence pickets, a grid of crates), use an
    `array` part rather than copy-pasting; for symmetric models use a `mirror`;
    to shape a part (twisted column, tapered leg, bent pipe) add a `deform`; to

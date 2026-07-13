@@ -190,6 +190,39 @@ describe('output format follows the extension (C20)', () => {
     expect(res.stderr).toMatch(/part "body".*only flat 2D/);
     expect(existsSync(join(dir, 'fmt3.svg'))).toBe(false);
   });
+
+  // @clause C96 — .stl joins the recognized extensions; binary by default
+  it('-o .stl prints binary STL, and --stl-ascii prints ASCII STL', () => {
+    const bpPath = write('fmt_stl.blueprint.json', valid);
+    const stlOut = join(dir, 'fmt.stl');
+    expect(print(bpPath, '-o', stlOut).status).toBe(0);
+    const bin = readFileSync(stlOut);
+    expect(bin.subarray(0, 15).toString('ascii')).toBe('printer-sim STL'); // binary header, not ASCII
+    expect(bin.subarray(0, 5).toString('ascii')).not.toBe('solid');
+
+    const asciiOut = join(dir, 'fmt_a.stl');
+    expect(print(bpPath, '-o', asciiOut, '--stl-ascii').status).toBe(0);
+    expect(readFileSync(asciiOut, 'utf8').startsWith('solid ')).toBe(true);
+  });
+
+  // @clause C96 — the unsupported-extension message now lists all five formats
+  it('an unsupported extension names it and all five supported formats', () => {
+    const bpPath = write('fmt_bad.blueprint.json', valid);
+    const res = print(bpPath, '-o', join(dir, 'model.png'));
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/unsupported output extension.*\.gltf.*\.glb.*\.obj.*\.svg.*\.stl/);
+    expect(existsSync(join(dir, 'model.png'))).toBe(false);
+  });
+
+  // @clause C107 — --preview with .stl is a rejection naming the conflict, no file
+  it('--preview with .stl output is a rejection (glTF-only)', () => {
+    const bpPath = write('fmt_prev_stl.blueprint.json', valid);
+    const out = join(dir, 'prev.stl');
+    const res = print(bpPath, '-o', out, '--preview');
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/--preview is only available for glTF output, not \.stl/);
+    expect(existsSync(out)).toBe(false);
+  });
 });
 
 describe('parameters at the CLI (C33)', () => {

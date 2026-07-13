@@ -1,6 +1,12 @@
 // 2D shapes: polygon / circle / roundedRect outlines, triangulated flat
 // meshes in the xy-plane at z=0 (contract C14), and opt-in extrusion into
 // closed solids centered on z=0. Same indexed-triangle output as geometry.mjs.
+//
+// UVs (C80): flat faces and extrusion caps map the outline's own (x, y)
+// normalized to its bounding square — both axes divided by the LARGER bbox
+// extent, anchored at min-x / max-y so +y is the image top (v = 0). Extrusion
+// side walls: u = cumulative perimeter fraction from outline point 0,
+// v = 0 on the front (+z) edge → 1 on the back.
 
 export function signedArea(points) {
   let s = 0;
@@ -102,17 +108,34 @@ export function outlineFor(part) {
   }
 }
 
+// Planar map of an outline point into its bounding square (C80): both axes
+// divided by the larger extent, u = 0 at min-x, v = 0 at max-y (image top).
+function outlineUV(outline) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of outline) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  const m = Math.max(maxX - minX, maxY - minY);
+  return ([x, y]) => [(x - minX) / m, (maxY - y) / m];
+}
+
 // Flat mesh at z=0, facing +z, double-sided so it is visible from behind.
 export function flatMesh(outline) {
   const positions = [];
   const normals = [];
-  for (const [x, y] of outline) {
-    positions.push(x, y, 0);
+  const uvs = [];
+  const uvOf = outlineUV(outline);
+  for (const p of outline) {
+    positions.push(p[0], p[1], 0);
     normals.push(0, 0, 1);
+    uvs.push(...uvOf(p));
   }
   const indices = [];
   for (const [a, b, c] of triangulate(outline)) indices.push(a, b, c);
-  return { positions, normals, indices, doubleSided: true };
+  return { positions, normals, uvs, indices, doubleSided: true };
 }
 
 // Closed prism: front face at z=+depth/2, back at -depth/2, flat-shaded
@@ -121,37 +144,56 @@ export function extrudeMesh(outline, depth) {
   const hz = depth / 2;
   const positions = [];
   const normals = [];
+  const uvs = [];
   const indices = [];
   const n = outline.length;
+  const uvOf = outlineUV(outline);
 
-  // front (+z) and back (-z) faces, separate vertices for flat normals
+  // front (+z) and back (-z) faces, separate vertices for flat normals;
+  // both caps carry the same planar outline map (C80)
   const tris = triangulate(outline);
-  for (const [x, y] of outline) {
-    positions.push(x, y, hz);
+  for (const p of outline) {
+    positions.push(p[0], p[1], hz);
     normals.push(0, 0, 1);
+    uvs.push(...uvOf(p));
   }
   for (const [a, b, c] of tris) indices.push(a, b, c);
-  for (const [x, y] of outline) {
-    positions.push(x, y, -hz);
+  for (const p of outline) {
+    positions.push(p[0], p[1], -hz);
     normals.push(0, 0, -1);
+    uvs.push(...uvOf(p));
   }
   for (const [a, b, c] of tris) indices.push(n + c, n + b, n + a);
 
-  // side walls: one quad per outline edge, outward flat normal
+  // side walls: one quad per outline edge, outward flat normal.
+  // u = cumulative perimeter fraction, v = 0 front (+z) → 1 back (C80).
+  const edgeLen = [];
+  let perimeter = 0;
+  for (let i = 0; i < n; i++) {
+    const [ax, ay] = outline[i];
+    const [bx, by] = outline[(i + 1) % n];
+    edgeLen.push(Math.hypot(bx - ax, by - ay));
+    perimeter += edgeLen[i];
+  }
+  let along = 0;
   for (let i = 0; i < n; i++) {
     const [ax, ay] = outline[i];
     const [bx, by] = outline[(i + 1) % n];
     const dx = bx - ax;
     const dy = by - ay;
-    const len = Math.hypot(dx, dy);
+    const len = edgeLen[i];
     const nx = dy / len;
     const ny = -dx / len;
+    const u0 = along / perimeter;
+    const u1 = (along + len) / perimeter;
+    along += len;
     const base = positions.length / 3;
     positions.push(ax, ay, hz, ax, ay, -hz, bx, by, -hz, bx, by, hz);
     for (let k = 0; k < 4; k++) normals.push(nx, ny, 0);
+    uvs.push(u0, 0, u0, 1, u1, 1, u1, 0);
     indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
-  return { positions, normals, indices };
+  return { positions, normals, uvs, indices };
 }
 
 export function mesh2d(part) {

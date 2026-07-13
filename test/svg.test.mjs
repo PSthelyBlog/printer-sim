@@ -157,3 +157,18 @@ describe('document shape (C26, C1)', () => {
     expect(a.text).toBe(readFileSync(join(here, 'goldens', 'badge.svg'), 'utf8'));
   });
 });
+
+// --- v0.6: SVG keeps flat fills (C94) -------------------------------------------
+
+describe('textures do not exist in SVG (C94)', () => {
+  // @clause C94
+  it('a textured 2D blueprint prints byte-identically to its untextured twin', () => {
+    const textured = scene([{ type: 'circle', name: 'dot', radius: 1, material: { color: '#22aa44', texture: { pattern: 'stripes' } } }]);
+    const plain = scene([{ type: 'circle', name: 'dot', radius: 1, material: { color: '#22aa44' } }]);
+    const a = buildSvg(textured);
+    const b = buildSvg(plain);
+    expect(a.ok).toBe(true);
+    expect(a.text).toBe(b.text);
+    expect(a.text).not.toContain('<pattern');
+  });
+});

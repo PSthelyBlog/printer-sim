@@ -273,3 +273,14 @@ function findVertex(g, x, y, z) {
   }
   throw new Error(`vertex ${x},${y},${z} not found`);
 }
+
+// --- v0.6: deformers never touch UVs (C90) ---------------------------------
+describe('UV passthrough (C90)', () => {
+  // @clause C90
+  it('twist + taper + bend move positions but leave UVs byte-identical to the undeformed part', () => {
+    const before = cylinder(0.7, 0.7, 2, 12);
+    const after = applyDeformers(before, [{ twist: 90 }, { taper: 0.5 }, { bend: 45 }]);
+    expect(after.uvs).toEqual(before.uvs);
+    expect(after.positions).not.toEqual(before.positions); // the deform actually ran
+  });
+});

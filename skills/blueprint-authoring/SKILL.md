@@ -1,6 +1,6 @@
 ---
 name: blueprint-authoring
-description: This skill should be used when the user asks to "print" a 2D/3D model, generate a Three.js asset, create a glTF model, or design/revise/compose printer-sim blueprints. Covers the blueprint JSON format, primitives, 2D shapes, sub-model composition via refs, arrays, mirror, deformers, CSG booleans (union/subtract/intersect), materials, and the print/self-repair workflow.
+description: This skill should be used when the user asks to "print" a 2D/3D model, generate a Three.js asset, create a glTF model, or design/revise/compose printer-sim blueprints. Covers the blueprint JSON format, primitives, 2D shapes, sub-model composition via refs, arrays, mirror, deformers, CSG booleans (union/subtract/intersect), materials, textures (procedural patterns and image files, with per-primitive UV mapping), and the print/self-repair workflow.
 version: 0.1.0
 ---
 
@@ -66,9 +66,10 @@ place them with `translate`.
 Common part fields (all optional): `translate: [x,y,z]`, `rotate: [x,y,z]`
 degrees, `scale: [x,y,z]` (> 0), and — on shape parts only, not `group`/`ref`
 — `material: { "color": "#rrggbb", "metalness": 0-1, "roughness": 0-1,
-"opacity": 0-1 }` (a material on a group would silently apply to nothing, so
-it is rejected). Parts without a material print visibly neutral gray.
-`opacity < 1` renders transparent.
+"opacity": 0-1, "texture": {…} }` (a material on a group would silently apply
+to nothing, so it is rejected). Parts without a material print visibly neutral
+gray. `opacity < 1` renders transparent. For `texture` see
+[Textures](#textures--surface-appearance).
 
 ### Part types
 
@@ -222,7 +223,54 @@ A boolean that removes all geometry (a subtract that erases the base, an
 intersect of disjoint solids) is a rejection, not an empty print — and a
 boolean is 3D, so printing one to SVG is rejected. Exactly-coplanar faces
 between operands are best-effort; nudge one operand slightly to avoid flush
-faces if a seam looks off.
+faces if a seam looks off. A `texture` on or inside a boolean is rejected —
+the cut surfaces a boolean creates have no UV mapping.
+
+### Textures — surface appearance
+
+A material may carry one `texture` — a procedurally generated pattern, or an
+image file — applied as the surface's base color. The texture is *multiplied*
+with the material's `color` (glTF semantics): use `"color": "#ffffff"` (or
+omit color… the default gray tints!) to show texture pixels as-authored.
+Textures appear in `.gltf`/`.glb` output; OBJ and SVG print exactly as if the
+texture were absent.
+
+Patterns — `"texture": { "pattern": "…", … }`, all fields optional:
+
+| pattern | fields | pixels |
+|---|---|---|
+| `checker` | `colors` (2 hex, default white→black), `size` (256), `tiles` (8) | tiles×tiles cells; cell (i,j) is colors[(i+j)%2] |
+| `stripes` | `colors`, `size`, `tiles`, `direction` (`horizontal`) | equal bands running along `direction`, alternating across it |
+| `gradient` | `colors`, `size`, `direction` | linear blend colors[0] → colors[1], endpoints exact |
+| `noise` | `colors`, `size`, `tiles` (lattice), `seed` (1) | smooth seeded value noise between the colors — same seed ⇒ same pixels, new seed ⇒ new pattern |
+
+Image files — `"texture": { "image": "textures/logo.png" }`: a PNG or JPEG,
+path relative to the blueprint file, embedded **verbatim** into the asset
+(base64 data URI in `.gltf`, binary chunk in `.glb`) — the printed file stays
+self-contained. One texture used by many parts, refs, or array copies is
+embedded exactly once.
+
+`size`, `tiles`, and `seed` accept parameter expressions. Budgets (rejections
+past them): generated `size` and `tiles` ≤ 2048; image files ≤ 4 MiB, PNG/JPEG
+only.
+
+**UV mapping.** A textured part's mesh carries texture coordinates
+(`TEXCOORD_0`), v = 0 at the image top, seam at the +x direction for all
+revolved surfaces:
+
+| surface | mapping |
+|---|---|
+| `box` / `wedge` faces, `prism` sides | each face covers the full image |
+| `sphere` | u = longitude from +x toward +z; v = 0 at the +y pole |
+| `cylinder` / `cone` / `tube` walls | u wraps the circumference; v = 0 top → 1 bottom |
+| flat caps + `circle` | the disc inscribed in the image square |
+| `torus` | u around the main ring; v around the tube |
+| `capsule` | u wraps; v = arc length from top pole to bottom pole |
+| `plane`, flat 2D shapes, extrusion caps | outline normalized to its bounding square, +y = image top |
+| extrusion side walls | u = fraction of the outline perimeter; v = front → back |
+
+Deformers reshape a part but never change its UVs — the texture rides the
+bent/twisted/tapered surface.
 
 ### Composing complex models
 

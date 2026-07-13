@@ -3,6 +3,8 @@
 // (C4). Explicit null means "absent — use the default" (C17), applied by
 // normalize() before the rules run.
 
+import { checkTexture } from './texture.mjs';
+
 export { TYPE_FIELDS };
 
 export const BOOLEAN_TYPES = ['union', 'subtract', 'intersect'];
@@ -74,7 +76,7 @@ export function normalize(value) {
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isFiniteNumber = (v) => typeof v === 'number' && Number.isFinite(v);
 
-export function validateBlueprint(raw) {
+export function validateBlueprint(raw, options = {}) {
   const doc = normalize(raw);
   const errors = [];
   if (!isObject(doc)) {
@@ -97,12 +99,16 @@ export function validateBlueprint(raw) {
   if (!Array.isArray(doc.parts) || doc.parts.length === 0) {
     errors.push({ path: 'parts', message: 'must be a non-empty array of parts' });
   } else {
-    doc.parts.forEach((part, i) => validatePart(part, `parts[${i}]`, errors));
+    doc.parts.forEach((part, i) => validatePart(part, `parts[${i}]`, errors, options, false));
   }
   return { ok: errors.length === 0, errors, doc };
 }
 
-function validatePart(part, path, errors) {
+// inBoolean: true while inside a union/subtract/intersect subtree — textures
+// are rejected there (C91): operands merge into one mesh whose cut surfaces
+// have no UV parameterization, and C74's material inheritance must never
+// smuggle a texture up onto the boolean result.
+function validatePart(part, path, errors, options = {}, inBoolean = false) {
   if (!isObject(part)) {
     errors.push({ path, message: 'part must be a JSON object' });
     return;
@@ -130,7 +136,8 @@ function validatePart(part, path, errors) {
   checkVec3(part.translate, `${path}.translate`, errors, {});
   checkVec3(part.rotate, `${path}.rotate`, errors, {});
   checkVec3(part.scale, `${path}.scale`, errors, { positive: true });
-  if (hasMaterial && part.material !== undefined) checkMaterial(part.material, `${path}.material`, errors);
+  const textureAllowed = !inBoolean && !BOOLEAN_TYPES.includes(part.type);
+  if (hasMaterial && part.material !== undefined) checkMaterial(part.material, `${path}.material`, errors, options, textureAllowed);
   if (isMesh && part.deform !== undefined) checkDeform(part.deform, `${path}.deform`, errors);
 
   const dim = (field) => checkDimension(part[field], `${path}.${field}`, errors, field in requiredOf(part.type));
@@ -213,7 +220,7 @@ function validatePart(part, path, errors) {
       if (!Array.isArray(part.children) || part.children.length === 0) {
         errors.push({ path: `${path}.children`, message: 'must be a non-empty array of parts' });
       } else {
-        part.children.forEach((child, i) => validatePart(child, `${path}.children[${i}]`, errors));
+        part.children.forEach((child, i) => validatePart(child, `${path}.children[${i}]`, errors, options, inBoolean));
       }
       break;
     case 'ref':
@@ -235,7 +242,7 @@ function validatePart(part, path, errors) {
       }
       break;
     case 'array':
-      validateArray(part, path, errors);
+      validateArray(part, path, errors, options, inBoolean);
       break;
     case 'mirror':
       if (part.axis === undefined) {
@@ -246,7 +253,7 @@ function validatePart(part, path, errors) {
       if (part.child === undefined) {
         errors.push({ path: `${path}.child`, message: 'required field is missing (the part to mirror)' });
       } else {
-        validatePart(part.child, `${path}.child`, errors);
+        validatePart(part.child, `${path}.child`, errors, options, inBoolean);
       }
       break;
     case 'union':
@@ -259,7 +266,7 @@ function validatePart(part, path, errors) {
         errors.push({ path: `${path}.children`, message: 'must be an array of at least 2 operand parts' });
       } else {
         part.children.forEach((child, i) => {
-          validatePart(child, `${path}.children[${i}]`, errors);
+          validatePart(child, `${path}.children[${i}]`, errors, options, true); // C91: no textures below here
           checkOperandSolid(child, `${path}.children[${i}]`, errors);
         });
       }
@@ -325,14 +332,14 @@ function checkDeform(deform, path, errors) {
 
 // C37–C45: an array repeats its child; per-mode fields are validated with
 // path-precise errors. count/counts are integers >= 1 (C43).
-function validateArray(part, path, errors) {
+function validateArray(part, path, errors, options = {}, inBoolean = false) {
   if (typeof part.mode !== 'string' || !ARRAY_MODES.includes(part.mode)) {
     errors.push({ path: `${path}.mode`, message: `must be one of: ${ARRAY_MODES.join(', ')}` });
   }
   if (part.child === undefined) {
     errors.push({ path: `${path}.child`, message: 'required field is missing (the part to repeat)' });
   } else {
-    validatePart(part.child, `${path}.child`, errors);
+    validatePart(part.child, `${path}.child`, errors, options, inBoolean);
   }
   switch (part.mode) {
     case 'linear':
@@ -450,12 +457,12 @@ function checkVec3(value, path, errors, { positive = false }) {
   });
 }
 
-function checkMaterial(mat, path, errors) {
+function checkMaterial(mat, path, errors, options = {}, textureAllowed = true) {
   if (!isObject(mat)) {
     errors.push({ path, message: 'must be an object' });
     return;
   }
-  const allowed = ['color', 'metalness', 'roughness', 'opacity'];
+  const allowed = ['color', 'metalness', 'roughness', 'opacity', 'texture'];
   for (const key of Object.keys(mat)) {
     if (!allowed.includes(key)) {
       errors.push({ path: `${path}.${key}`, message: `unknown field (allowed: ${allowed.join(', ')})` });
@@ -467,6 +474,14 @@ function checkMaterial(mat, path, errors) {
   for (const key of ['metalness', 'roughness', 'opacity']) {
     if (mat[key] !== undefined && (!isFiniteNumber(mat[key]) || mat[key] < 0 || mat[key] > 1)) {
       errors.push({ path: `${path}.${key}`, message: 'must be a number between 0 and 1' });
+    }
+  }
+  if (mat.texture !== undefined) {
+    if (!textureAllowed) {
+      // C91: boolean cut surfaces have no UV parameterization
+      errors.push({ path: `${path}.texture`, message: 'a texture cannot be declared on or inside a union/subtract/intersect part' });
+    } else {
+      checkTexture(mat.texture, `${path}.texture`, errors, options);
     }
   }
 }

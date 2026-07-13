@@ -315,3 +315,32 @@ describe('field-table consistency with validate.mjs', () => {
     }
   });
 });
+
+// --- v0.6 texture fields in the substitution walk (C90) ------------------------
+
+describe('texture numeric substitution (C90)', () => {
+  // @clause C90
+  it('size, tiles, and seed evaluate in the blueprint scope; strings elsewhere in the texture are untouched', () => {
+    const { doc, errors } = substituteParams({
+      blueprint: 1,
+      name: 'm',
+      params: { n: 4 },
+      parts: [{
+        type: 'box', name: 'b', size: [1, 1, 1],
+        material: { texture: { pattern: 'noise', size: 'n * 8', tiles: 'n', seed: 'n + 1' } },
+      }],
+    });
+    expect(errors).toEqual([]);
+    expect(doc.parts[0].material.texture).toEqual({ pattern: 'noise', size: 32, tiles: 4, seed: 5 });
+  });
+
+  // @clause C90
+  it('an undeclared param inside a texture field is a rejection naming the exact path', () => {
+    const { errors } = substituteParams({
+      blueprint: 1, name: 'm',
+      parts: [{ type: 'box', name: 'b', size: [1, 1, 1], material: { texture: { pattern: 'checker', tiles: 'ghost' } } }],
+    });
+    expect(errors).toHaveLength(1);
+    expect(errors[0].path).toBe('parts[0].material.texture.tiles');
+  });
+});

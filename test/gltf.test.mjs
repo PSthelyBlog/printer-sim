@@ -262,3 +262,128 @@ describe('determinism (C1) and canonical order (C16)', () => {
     expect(stats).toEqual({ nodes: 3, meshes: 2, vertices: 24 + 4, triangles: 12 + 2 });
   });
 });
+
+// --- v0.6 textures (C82, C88, C89, C95) + full-golden compat -------------------
+
+import { buildGlb } from '../scripts/lib/glb.mjs';
+import { buildObj } from '../scripts/lib/obj.mjs';
+import { buildSvg } from '../scripts/lib/svg.mjs';
+import { generatePattern, sniffImage } from '../scripts/lib/texture.mjs';
+import { plane } from '../scripts/lib/geometry.mjs';
+
+const CHECKER = { pattern: 'checker', size: 8, tiles: 2, colors: ['#ff0000', '#0000ff'] };
+
+function decodeAccessor(gltf, buf, index, components) {
+  const acc = gltf.accessors[index];
+  const view = gltf.bufferViews[acc.bufferView];
+  const arr = new Float32Array(buf.buffer, buf.byteOffset + view.byteOffset, acc.count * components);
+  return [...arr];
+}
+
+describe('textured glTF (C82, C88, C89)', () => {
+  // @clause C88
+  it('a textured material resolves material → texture → sampler + image, the image a self-contained PNG data URI', () => {
+    const root = scene([{ type: 'plane', name: 'floor', size: [2, 2], material: { texture: CHECKER } }]);
+    const gltf = parseGltf(buildGltf(root).json);
+    const mat = gltf.materials[0];
+    const texIndex = mat.pbrMetallicRoughness.baseColorTexture.index;
+    const tex = gltf.textures[texIndex];
+    expect(gltf.samplers[tex.sampler]).toEqual({ magFilter: 9729, minFilter: 9729, wrapS: 10497, wrapT: 10497 });
+    const image = gltf.images[tex.source];
+    expect(image.uri).toMatch(/^data:image\/png;base64,/);
+    const bytes = Buffer.from(image.uri.split(',')[1], 'base64');
+    expect(sniffImage(bytes)).toBe('image/png');
+    // embed fidelity: the embedded bytes are exactly the generated pattern
+    expect(bytes.equals(generatePattern(CHECKER).bytes)).toBe(true);
+  });
+
+  // @clause C88
+  it('TEXCOORD_0 is a VEC2 float accessor that decodes to exactly the tessellator UVs', () => {
+    const root = scene([{ type: 'plane', name: 'floor', size: [2, 2], material: { texture: CHECKER } }]);
+    const gltf = parseGltf(buildGltf(root).json);
+    const buf = decodeBuffer(gltf);
+    const uvIndex = gltf.meshes[0].primitives[0].attributes.TEXCOORD_0;
+    expect(gltf.accessors[uvIndex].type).toBe('VEC2');
+    expect(gltf.accessors[uvIndex].count).toBe(4);
+    expect(decodeAccessor(gltf, buf, uvIndex, 2)).toEqual(plane([2, 2]).uvs);
+  });
+
+  // @clause C82
+  it('the declared color still rides in baseColorFactor (texture multiplies it) and texCoord is 0', () => {
+    const root = scene([{ type: 'box', name: 'crate', size: [1, 1, 1], material: { color: '#ff0000', texture: CHECKER } }]);
+    const gltf = parseGltf(buildGltf(root).json);
+    const pbr = gltf.materials[0].pbrMetallicRoughness;
+    expect(pbr.baseColorTexture.texCoord).toBe(0);
+    expect(pbr.baseColorFactor.slice(0, 3)).toEqual(hexToLinearRgb('#ff0000'));
+  });
+
+  // @clause C89
+  it('one declaration used by N parts embeds one image; a distinct declaration adds exactly one more', () => {
+    const shared = (n) => scene(Array.from({ length: n }, (_, i) => (
+      { type: 'box', name: `b${i}`, size: [1, 1, 1], translate: [i * 2, 0, 0], material: { texture: CHECKER } }
+    )));
+    const one = parseGltf(buildGltf(shared(1)).json);
+    const five = parseGltf(buildGltf(shared(5)).json);
+    expect(one.images).toHaveLength(1);
+    expect(five.images).toHaveLength(1);
+    expect(five.textures).toHaveLength(1);
+    // the image's base64 payload appears EXACTLY once in the file however
+    // many instances reference it — image bytes are O(1) in the instance count
+    const b64 = generatePattern(CHECKER).bytes.toString('base64');
+    for (const n of [1, 5]) {
+      const json = buildGltf(shared(n)).json;
+      expect(json.split(b64).length - 1, `${n} instances`).toBe(1);
+    }
+
+    const two = scene([
+      { type: 'box', name: 'a', size: [1, 1, 1], material: { texture: CHECKER } },
+      { type: 'box', name: 'b', size: [1, 1, 1], translate: [2, 0, 0], material: { texture: { ...CHECKER, tiles: 4 } } },
+    ]);
+    expect(parseGltf(buildGltf(two).json).images).toHaveLength(2);
+  });
+
+  // @clause C1
+  it('a textured print is byte-identical on repeat', () => {
+    const parts = [{ type: 'sphere', name: 's', radius: 1, material: { texture: { pattern: 'noise', size: 16, seed: 9 } } }];
+    expect(buildGltf(scene(parts)).json).toBe(buildGltf(scene(parts)).json);
+  });
+});
+
+describe('v0.5.0 compatibility (C95)', () => {
+  // @clause C95 — texture coordinates and texture data appear ONLY when a
+  // texture is declared: a blueprint with none prints byte-identically to its
+  // v0.5.0 output. Every committed golden predates textures; re-printing them
+  // through the texture-aware writers must not shift a single byte, in any of
+  // the four formats.
+  it('every v0.5.0 golden re-prints byte-identically through the texture-aware pipeline', () => {
+    const fixture = (name) => {
+      const r = composeScene(join(here, 'fixtures', name, `${name}.blueprint.json`), diskReader);
+      expect(r.ok, name).toBe(true);
+      return r.root;
+    };
+    const golden = (file) => readFileSync(join(here, 'goldens', file));
+    for (const name of ['showcase', 'padding', 'gear', 'modeling', 'csg']) {
+      expect(buildGltf(fixture(name)).json, `${name}.gltf`).toBe(golden(`${name}.gltf`).toString('utf8'));
+    }
+    for (const name of ['showcase', 'csg']) {
+      expect(buildGlb(fixture(name)).buffer.equals(golden(`${name}.glb`)), `${name}.glb`).toBe(true);
+      expect(buildObj(fixture(name)).text, `${name}.obj`).toBe(golden(`${name}.obj`).toString('utf8'));
+    }
+    const badge = buildSvg(fixture('badge'));
+    expect(badge.ok).toBe(true);
+    expect(badge.text).toBe(golden('badge.svg').toString('utf8'));
+  });
+
+  // @clause C95
+  it('an untextured print contains no texture arrays and no TEXCOORD_0 anywhere', () => {
+    const root = scene([{ type: 'box', name: 'plain', size: [1, 1, 1], material: { color: '#4488ff' } }]);
+    const gltf = parseGltf(buildGltf(root).json);
+    expect(gltf.textures).toBeUndefined();
+    expect(gltf.images).toBeUndefined();
+    expect(gltf.samplers).toBeUndefined();
+    for (const mesh of gltf.meshes) {
+      for (const prim of mesh.primitives) expect(prim.attributes.TEXCOORD_0).toBeUndefined();
+    }
+    expect(gltf.materials[0].pbrMetallicRoughness.baseColorTexture).toBeUndefined();
+  });
+});

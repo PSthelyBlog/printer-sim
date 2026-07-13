@@ -8,6 +8,7 @@ import { dirname, resolve } from 'node:path';
 import { validateBlueprint, BOOLEAN_TYPES } from './validate.mjs';
 import { declaredParams, substituteParams } from './params.mjs';
 import { rotationXYZ, applyMatrix } from './transform.mjs';
+import { resolveTexture, textureKey } from './texture.mjs';
 
 const MESH_TYPES = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'plane', 'polygon', 'circle', 'roundedRect', 'capsule', 'tube', 'wedge', 'prism'];
 
@@ -19,14 +20,20 @@ const MESH_TYPES = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'plane', 'poly
 const MAX_COPIES = 100000;
 
 // entryParams: overrides for the entry blueprint's declared params (C33).
-export function composeScene(entryPath, readFile, entryParams = {}) {
+// options: { readBinary(absPath) -> Buffer|null, maxTextureSize,
+// maxImageFileBytes } — texture ceilings are injectable (C92), and image
+// bytes resolve here, once, into a root-level registry keyed by content
+// (C89): scene nodes carry only the key, so array/mirror clones stay cheap.
+export function composeScene(entryPath, readFile, entryParams = {}, options = {}) {
   const errors = [];
-  const root = loadBlueprint(resolve(entryPath), [], readFile, errors, null, entryParams);
+  const ctx = { ...options, textures: {} };
+  const root = loadBlueprint(resolve(entryPath), [], readFile, errors, null, entryParams, ctx);
   if (errors.length > 0) return { ok: false, errors };
+  root.textures = ctx.textures;
   return { ok: true, root };
 }
 
-function loadBlueprint(absPath, ancestors, readFile, errors, refSite, overrides = {}) {
+function loadBlueprint(absPath, ancestors, readFile, errors, refSite, overrides = {}, ctx = { textures: {} }) {
   if (ancestors.includes(absPath)) {
     const chain = [...ancestors.slice(ancestors.indexOf(absPath)), absPath];
     errors.push({
@@ -74,9 +81,20 @@ function loadBlueprint(absPath, ancestors, readFile, errors, refSite, overrides 
     for (const e of paramErrors) errors.push({ file: absPath, ...e });
     return null;
   }
-  const { ok, errors: validationErrors, doc } = validateBlueprint(substituted);
+  const { ok, errors: validationErrors, doc } = validateBlueprint(substituted, { maxTextureSize: ctx.maxTextureSize });
   if (!ok) {
     for (const e of validationErrors) errors.push({ file: absPath, ...e });
+    return null;
+  }
+  // Textures resolve AFTER validation (C92: budget rejections precede any
+  // generation) and BEFORE node building: patterns are generated / image
+  // files read exactly once per declaration into the shared registry (C89);
+  // parts keep only the registry key. Image paths resolve relative to the
+  // declaring blueprint file, like refs (C86); failures reject cleanly (C87).
+  const textureErrors = [];
+  doc.parts.forEach((part, i) => resolveTextures(part, `parts[${i}]`, absPath, ctx, textureErrors));
+  if (textureErrors.length > 0) {
+    for (const e of textureErrors) errors.push({ file: absPath, ...e });
     return null;
   }
   // Bound the total expansion before anything materializes copies or names
@@ -90,7 +108,7 @@ function loadBlueprint(absPath, ancestors, readFile, errors, refSite, overrides 
   checkUniqueNames(doc.parts, 'parts', absPath, errors);
 
   const children = doc.parts
-    .map((part, i) => buildNode(part, `parts[${i}]`, absPath, ancestors, readFile, errors))
+    .map((part, i) => buildNode(part, `parts[${i}]`, absPath, ancestors, readFile, errors, ctx))
     .filter((n) => n !== null);
   return {
     kind: 'group',
@@ -100,6 +118,38 @@ function loadBlueprint(absPath, ancestors, readFile, errors, refSite, overrides 
     scale: [1, 1, 1],
     children,
   };
+}
+
+// Resolve every material.texture in a validated part subtree to image bytes
+// in ctx.textures (key -> { bytes, mimeType }), leaving `textureRef: key` on
+// the material for the writers. Validation has already rejected textures
+// inside boolean subtrees (C91), so booleans need no special casing here.
+function resolveTextures(part, path, filePath, ctx, errors) {
+  if (part === null || typeof part !== 'object') return;
+  const tex = part.material?.texture;
+  if (tex !== undefined) {
+    const resolvedImagePath = tex.image !== undefined ? resolve(dirname(filePath), tex.image) : null;
+    const key = textureKey(tex, resolvedImagePath);
+    if (!(key in ctx.textures)) {
+      const result = resolveTexture(tex, {
+        resolvedImagePath,
+        readBinary: ctx.readBinary ?? (() => null),
+        ...(ctx.maxImageFileBytes !== undefined ? { maxImageFileBytes: ctx.maxImageFileBytes } : {}),
+      });
+      if (!result.ok) {
+        errors.push({ path: `${path}.material.texture.image`, message: result.message });
+        return;
+      }
+      ctx.textures[key] = { bytes: result.data.bytes, mimeType: result.data.mimeType };
+    }
+    part.material.textureRef = key;
+  }
+  if (Array.isArray(part.children)) {
+    part.children.forEach((child, i) => resolveTextures(child, `${path}.children[${i}]`, filePath, ctx, errors));
+  }
+  if ((part.type === 'array' || part.type === 'mirror') && part.child !== undefined) {
+    resolveTextures(part.child, `${path}.child`, filePath, ctx, errors);
+  }
 }
 
 // C6: part names must be unique within one blueprint file (across nested
@@ -225,7 +275,7 @@ function arrayCopyNames(part) {
   return out;
 }
 
-function buildNode(part, path, filePath, ancestors, readFile, errors) {
+function buildNode(part, path, filePath, ancestors, readFile, errors, ctx) {
   const base = {
     name: part.name,
     translate: part.translate ?? [0, 0, 0],
@@ -237,18 +287,18 @@ function buildNode(part, path, filePath, ancestors, readFile, errors) {
   }
   if (part.type === 'group') {
     const children = part.children
-      .map((child, i) => buildNode(child, `${path}.children[${i}]`, filePath, ancestors, readFile, errors))
+      .map((child, i) => buildNode(child, `${path}.children[${i}]`, filePath, ancestors, readFile, errors, ctx))
       .filter((n) => n !== null);
     return { kind: 'group', ...base, children };
   }
   if (part.type === 'array') {
-    return buildArrayNode(part, path, filePath, ancestors, readFile, errors, base);
+    return buildArrayNode(part, path, filePath, ancestors, readFile, errors, base, ctx);
   }
   if (part.type === 'mirror') {
-    return buildMirrorNode(part, path, filePath, ancestors, readFile, errors, base);
+    return buildMirrorNode(part, path, filePath, ancestors, readFile, errors, base, ctx);
   }
   if (BOOLEAN_TYPES.includes(part.type)) {
-    return buildBooleanNode(part, path, filePath, ancestors, readFile, errors, base);
+    return buildBooleanNode(part, path, filePath, ancestors, readFile, errors, base, ctx);
   }
   // ref: resolve relative to the file that references it (C8, C9, C10);
   // per-instance params already evaluated in this file's scope (C34)
@@ -260,6 +310,7 @@ function buildNode(part, path, filePath, ancestors, readFile, errors) {
     errors,
     { file: filePath, path: `${path}.file`, partPath: path },
     part.params ?? {},
+    ctx,
   );
   if (loaded === null) return null;
   return { kind: 'group', ...base, children: [loaded] };
@@ -271,8 +322,8 @@ function buildNode(part, path, filePath, ancestors, readFile, errors) {
 // deep clone of the child subtree whose names are suffixed with the copy
 // index (C42). Copy placement is a pure rigid transform, so no matrix
 // decomposition is needed — the wrapper carries it directly.
-function buildArrayNode(part, path, filePath, ancestors, readFile, errors, base) {
-  const template = buildNode(part.child, `${path}.child`, filePath, ancestors, readFile, errors);
+function buildArrayNode(part, path, filePath, ancestors, readFile, errors, base, ctx) {
+  const template = buildNode(part.child, `${path}.child`, filePath, ancestors, readFile, errors, ctx);
   if (template === null) return null;
   const placements = copyPlacements(part);
   const copies = placements.map(({ translate, rotate }, i) => ({
@@ -341,8 +392,8 @@ function suffixNamesWith(node, suffix) {
 // math); the clone's names are suffixed `_mirror`. The negative determinant
 // makes conformant loaders (and our OBJ writer) reverse winding so the
 // mirrored solid renders outward-facing, not inside-out (C52).
-function buildMirrorNode(part, path, filePath, ancestors, readFile, errors, base) {
-  const template = buildNode(part.child, `${path}.child`, filePath, ancestors, readFile, errors);
+function buildMirrorNode(part, path, filePath, ancestors, readFile, errors, base, ctx) {
+  const template = buildNode(part.child, `${path}.child`, filePath, ancestors, readFile, errors, ctx);
   if (template === null) return null;
   const axis = { x: 0, y: 1, z: 2 }[part.axis];
   const scale = [1, 1, 1];
@@ -364,14 +415,45 @@ function buildMirrorNode(part, path, filePath, ancestors, readFile, errors, base
 // expanded, on the synthetic part's `operands` field — geometryFor merges them
 // via the CSG kernel. Unlike a group, the operands do NOT become scene nodes
 // (C66). Material resolves own -> first operand's -> default (C74).
-function buildBooleanNode(part, path, filePath, ancestors, readFile, errors, base) {
+function buildBooleanNode(part, path, filePath, ancestors, readFile, errors, base, ctx) {
   const operands = part.children.map((child, i) =>
-    buildNode(child, `${path}.children[${i}]`, filePath, ancestors, readFile, errors));
+    buildNode(child, `${path}.children[${i}]`, filePath, ancestors, readFile, errors, ctx));
   if (operands.some((n) => n === null)) return null; // an operand failed to build
+  // C91's "no texture inside a boolean" is validated statically within one
+  // file, but a `ref` operand's target validates as its own top-level file
+  // where a texture is legal. Catch the smuggle here, on the BUILT subtree:
+  // otherwise firstDeclaredMaterial would promote the textureRef onto the
+  // merged result, whose CSG geometry has no UVs — an invalid asset
+  // (a material referencing texCoord 0 with no TEXCOORD_0 attribute).
+  let textured = null;
+  operands.forEach((op, i) => {
+    if (textured === null) textured = findTexturedMesh(op, `${path}.children[${i}]`);
+  });
+  if (textured !== null) {
+    errors.push({
+      file: filePath,
+      path: textured.path,
+      message: `operand contains a textured material (part "${textured.name}") — a texture cannot be used inside a union/subtract/intersect`,
+    });
+    return null;
+  }
   const material = part.material ?? firstDeclaredMaterial(operands[0]);
   const synthetic = { type: part.type, name: part.name, operands };
   if (material !== undefined) synthetic.material = material;
   return { kind: 'mesh', ...base, part: synthetic };
+}
+
+// First mesh node in a built operand subtree whose material carries a
+// resolved texture (C91 dynamic half — reaches through ref boundaries).
+function findTexturedMesh(node, path) {
+  if (node.kind === 'mesh' && node.part.material?.textureRef !== undefined) {
+    return { path, name: node.part.name ?? node.name };
+  }
+  for (const child of node.children ?? []) {
+    const found = findTexturedMesh(child, path);
+    if (found !== null) return found;
+  }
+  return null;
 }
 
 // The first material declared anywhere in an operand subtree, depth-first

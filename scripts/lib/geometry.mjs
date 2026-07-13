@@ -1,7 +1,14 @@
 // Primitive tessellators. Each returns indexed triangles:
-//   { positions: number[], normals: number[], indices: number[], doubleSided?: boolean }
+//   { positions: number[], normals: number[], uvs: number[], indices: number[], doubleSided?: boolean }
 // Solids are centered on the origin, watertight, CCW-wound viewed from
 // outside, with outward unit normals (contract C12). +Y is up (C15).
+//
+// UVs (C80): every vertex carries texture coordinates in [0,1] following the
+// primitive's documented parameterization — computed here unconditionally,
+// emitted by writers only when the part's material declares a texture (C95).
+// v follows the glTF image convention (v = 0 at the image top). Seams sit at
+// the +x meridian for all revolved surfaces. Caps use the planar disc map
+// u = (x/r+1)/2, v = (z/r+1)/2 on top, v flipped on the bottom.
 
 export const DEFAULTS = {
   sphere: { widthSegments: 32, heightSegments: 16 },
@@ -65,6 +72,7 @@ export function box([w, h, d]) {
   ];
   const positions = [];
   const normals = [];
+  const uvs = [];
   const indices = [];
   const half = [hx, hy, hz];
   for (const [n, u, v, hu, hv] of faces) {
@@ -79,10 +87,12 @@ export function box([w, h, d]) {
     for (const [du, dv] of corners) {
       positions.push(c[0] + u[0] * du + v[0] * dv, c[1] + u[1] * du + v[1] * dv, c[2] + u[2] * du + v[2] * dv);
       normals.push(n[0], n[1], n[2]);
+      // each face covers the full unit square, corners exactly {0,1}² (C80)
+      uvs.push((du / hu + 1) / 2, 1 - (dv / hv + 1) / 2);
     }
     indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
-  return { positions, normals, indices };
+  return { positions, normals, uvs, indices };
 }
 
 // UV sphere, smooth normals. (wS+1)*(hS+1) vertices, 2*wS*(hS-1) triangles.
@@ -91,6 +101,7 @@ export function sphere(radius, widthSegments, heightSegments) {
   const hS = heightSegments;
   const positions = [];
   const normals = [];
+  const uvs = [];
   const indices = [];
   for (let iy = 0; iy <= hS; iy++) {
     const phi = (iy / hS) * Math.PI; // 0 at +y pole
@@ -101,6 +112,8 @@ export function sphere(radius, widthSegments, heightSegments) {
       const nz = Math.sin(phi) * Math.sin(theta);
       positions.push(radius * nx, radius * ny, radius * nz);
       normals.push(nx, ny, nz);
+      // u = longitude fraction from the +x meridian, v = 0 at the +y pole (C80)
+      uvs.push(ix / wS, iy / hS);
     }
   }
   for (let iy = 0; iy < hS; iy++) {
@@ -113,7 +126,7 @@ export function sphere(radius, widthSegments, heightSegments) {
       if (iy !== hS - 1) indices.push(a, c, b);
     }
   }
-  return { positions, normals, indices };
+  return { positions, normals, uvs, indices };
 }
 
 // Generalized cylinder: radiusTop may be 0 (cone). Smooth side normals,
@@ -123,12 +136,13 @@ export function cylinder(radiusTop, radiusBottom, height, radialSegments) {
   const hy = height / 2;
   const positions = [];
   const normals = [];
+  const uvs = [];
   const indices = [];
 
   // side rings (n+1 vertices each so the seam has clean normals)
   const slope = (radiusBottom - radiusTop) / height;
   const sideBase = 0;
-  for (const [ringY, r] of [[hy, radiusTop], [-hy, radiusBottom]]) {
+  for (const [ringY, r, ringV] of [[hy, radiusTop, 0], [-hy, radiusBottom, 1]]) {
     for (let i = 0; i <= n; i++) {
       const theta = (i / n) * 2 * Math.PI;
       const cx = Math.cos(theta);
@@ -136,6 +150,8 @@ export function cylinder(radiusTop, radiusBottom, height, radialSegments) {
       positions.push(r * cx, ringY, r * cz);
       const len = Math.hypot(cx, slope, cz);
       normals.push(cx / len, slope / len, cz / len);
+      // wall: u = angle fraction from +x, v = 0 top ring → 1 bottom (C80)
+      uvs.push(i / n, ringV);
     }
   }
   for (let i = 0; i < n; i++) {
@@ -153,10 +169,15 @@ export function cylinder(radiusTop, radiusBottom, height, radialSegments) {
     const center = positions.length / 3;
     positions.push(0, capY, 0);
     normals.push(0, ny, 0);
+    uvs.push(0.5, 0.5);
     for (let i = 0; i <= n; i++) {
       const theta = (i / n) * 2 * Math.PI;
-      positions.push(r * Math.cos(theta), capY, r * Math.sin(theta));
+      const cx = Math.cos(theta);
+      const cz = Math.sin(theta);
+      positions.push(r * cx, capY, r * cz);
       normals.push(0, ny, 0);
+      // planar disc map: u = (x/r+1)/2, v = (z/r+1)/2 on top, v flipped below (C80)
+      uvs.push((cx + 1) / 2, ny > 0 ? (cz + 1) / 2 : (1 - cz) / 2);
     }
     for (let i = 0; i < n; i++) {
       const v0 = center + 1 + i;
@@ -165,7 +186,7 @@ export function cylinder(radiusTop, radiusBottom, height, radialSegments) {
       else indices.push(center, v0, v1);
     }
   }
-  return { positions, normals, indices };
+  return { positions, normals, uvs, indices };
 }
 
 // Torus lying flat (main circle in the xz-plane, axis +Y — a donut on a
@@ -173,6 +194,7 @@ export function cylinder(radiusTop, radiusBottom, height, radialSegments) {
 export function torus(radius, tube, radialSegments, tubularSegments) {
   const positions = [];
   const normals = [];
+  const uvs = [];
   const indices = [];
   for (let iu = 0; iu <= tubularSegments; iu++) {
     const u = (iu / tubularSegments) * 2 * Math.PI; // around the main axis
@@ -183,6 +205,8 @@ export function torus(radius, tube, radialSegments, tubularSegments) {
       const ring = radius + tube * Math.cos(v);
       positions.push(ring * cx, tube * Math.sin(v), ring * cz);
       normals.push(Math.cos(v) * cx, Math.sin(v), Math.cos(v) * cz);
+      // u = main-angle fraction, v = tube-angle fraction; seams at +x / outer equator (C80)
+      uvs.push(iu / tubularSegments, iv / radialSegments);
     }
   }
   const stride = radialSegments + 1;
@@ -195,16 +219,23 @@ export function torus(radius, tube, radialSegments, tubularSegments) {
       indices.push(a, b, d, b, c, d);
     }
   }
-  return { positions, normals, indices };
+  return { positions, normals, uvs, indices };
 }
 
 // Single quad in the xy-plane facing +z (flat, so rendered double-sided).
+// UVs: the outline normalized to its bounding square — both axes divided by
+// the larger extent, anchored at the min-x / max-y corner so +y is the image
+// top (C80; square patterns stay square on a non-square plane).
 export function plane([w, h]) {
   const hx = w / 2;
   const hy = h / 2;
+  const m = Math.max(w, h);
+  const u = (x) => (x + hx) / m;
+  const v = (y) => (hy - y) / m;
   return {
     positions: [-hx, -hy, 0, hx, -hy, 0, hx, hy, 0, -hx, hy, 0],
     normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1],
+    uvs: [u(-hx), v(-hy), u(hx), v(-hy), u(hx), v(hy), u(-hx), v(hy)],
     indices: [0, 1, 2, 0, 2, 3],
     doubleSided: true,
   };
@@ -219,11 +250,14 @@ export function capsule(radius, height, radialSegments, capSegments) {
   const hh = height / 2;
   const positions = [];
   const normals = [];
+  const uvs = [];
   const indices = [];
   const rings = []; // starting vertex index of each full (n+1)-vertex ring
+  // v = arc-length fraction from the +y pole: quarter-arc, wall, quarter-arc (C80)
+  const L = Math.PI * radius + height;
 
   // ny = vertical component of the (unit) surface normal; horizontal part is radial
-  const addRing = (y, ringRadius, ny) => {
+  const addRing = (y, ringRadius, ny, ringV) => {
     const base = positions.length / 3;
     const nh = Math.sqrt(Math.max(0, 1 - ny * ny));
     for (let i = 0; i <= n; i++) {
@@ -232,6 +266,7 @@ export function capsule(radius, height, radialSegments, capSegments) {
       const cz = Math.sin(theta);
       positions.push(ringRadius * cx, y, ringRadius * cz);
       normals.push(nh * cx, ny, nh * cz);
+      uvs.push(i / n, ringV);
     }
     rings.push(base);
   };
@@ -239,13 +274,13 @@ export function capsule(radius, height, radialSegments, capSegments) {
   // top hemisphere: pole (+y) → top equator (y=hh, r=radius)
   for (let iy = 0; iy <= capSegments; iy++) {
     const phi = (iy / capSegments) * (Math.PI / 2); // 0 at pole, π/2 at equator
-    addRing(hh + radius * Math.cos(phi), radius * Math.sin(phi), Math.cos(phi));
+    addRing(hh + radius * Math.cos(phi), radius * Math.sin(phi), Math.cos(phi), (phi * radius) / L);
   }
   // bottom hemisphere: bottom equator (y=-hh, r=radius) → pole (−y). The
   // top-equator→bottom-equator stitch forms the cylinder wall (radial normals).
   for (let iy = 0; iy <= capSegments; iy++) {
     const phi = (iy / capSegments) * (Math.PI / 2); // 0 at equator, π/2 at pole
-    addRing(-hh - radius * Math.sin(phi), radius * Math.cos(phi), -Math.sin(phi));
+    addRing(-hh - radius * Math.sin(phi), radius * Math.cos(phi), -Math.sin(phi), ((Math.PI / 2) * radius + height + phi * radius) / L);
   }
 
   for (let r = 0; r < rings.length - 1; r++) {
@@ -255,7 +290,7 @@ export function capsule(radius, height, radialSegments, capSegments) {
       indices.push(a + i, a + i + 1, b + i + 1, a + i, b + i + 1, b + i);
     }
   }
-  return { positions, normals, indices };
+  return { positions, normals, uvs, indices };
 }
 
 // Hollow cylinder, axis +Y: outer wall (outward normals), inner wall (inward
@@ -265,11 +300,12 @@ export function tube(innerRadius, outerRadius, height, radialSegments) {
   const hh = height / 2;
   const positions = [];
   const normals = [];
+  const uvs = [];
   const indices = [];
 
   const wall = (r, outward) => {
     const base = positions.length / 3;
-    for (const y of [hh, -hh]) {
+    for (const [y, ringV] of [[hh, 0], [-hh, 1]]) {
       for (let i = 0; i <= n; i++) {
         const theta = (i / n) * 2 * Math.PI;
         const cx = Math.cos(theta);
@@ -277,6 +313,8 @@ export function tube(innerRadius, outerRadius, height, radialSegments) {
         positions.push(r * cx, y, r * cz);
         const s = outward ? 1 : -1;
         normals.push(s * cx, 0, s * cz);
+        // both walls: u = angle fraction from +x, v = 0 top → 1 bottom (C80)
+        uvs.push(i / n, ringV);
       }
     }
     for (let i = 0; i < n; i++) {
@@ -291,17 +329,21 @@ export function tube(innerRadius, outerRadius, height, radialSegments) {
   wall(outerRadius, true);
   wall(innerRadius, false);
 
-  // end caps: annulus between inner and outer at each y, normal ±Y
+  // end caps: annulus between inner and outer at each y, normal ±Y.
+  // UVs: planar disc map scaled by the OUTER radius; v flipped on the bottom (C80).
   for (const [y, ny] of [[hh, 1], [-hh, -1]]) {
     const base = positions.length / 3;
+    const capV = (cz, r) => (ny > 0 ? (cz * r / outerRadius + 1) / 2 : (1 - cz * r / outerRadius) / 2);
     for (let i = 0; i <= n; i++) {
       const theta = (i / n) * 2 * Math.PI;
       const cx = Math.cos(theta);
       const cz = Math.sin(theta);
       positions.push(outerRadius * cx, y, outerRadius * cz);
       normals.push(0, ny, 0);
+      uvs.push((cx + 1) / 2, capV(cz, outerRadius));
       positions.push(innerRadius * cx, y, innerRadius * cz);
       normals.push(0, ny, 0);
+      uvs.push((cx * innerRadius / outerRadius + 1) / 2, capV(cz, innerRadius));
     }
     for (let i = 0; i < n; i++) {
       const o0 = base + i * 2;
@@ -312,7 +354,7 @@ export function tube(innerRadius, outerRadius, height, radialSegments) {
       else indices.push(o0, in1, in0, o0, o1, in1);
     }
   }
-  return { positions, normals, indices };
+  return { positions, normals, uvs, indices };
 }
 
 // Right triangular prism (a ramp): a box of size [w,h,d] with the +y face
@@ -325,21 +367,29 @@ export function wedge([w, h, d]) {
   // extruded along z. Faces: bottom, back (-x), slope (hypotenuse), 2 ends.
   const positions = [];
   const normals = [];
+  const uvs = [];
   const indices = [];
+  // Face UVs: each quad covers the unit square in its given corner order —
+  // (0,1),(1,1),(1,0),(0,0) — and each end-cap triangle maps its corners to
+  // (0,1),(1,1),(0,0) (a planar map of the right triangle, C80).
+  const QUAD_UV = [[0, 1], [1, 1], [1, 0], [0, 0]];
+  const TRI_UV = [[0, 1], [1, 1], [0, 0]];
   const quad = (a, b, c, dd, nx, ny, nz) => {
     const base = positions.length / 3;
-    for (const p of [a, b, c, dd]) {
+    [a, b, c, dd].forEach((p, k) => {
       positions.push(p[0], p[1], p[2]);
       normals.push(nx, ny, nz);
-    }
+      uvs.push(QUAD_UV[k][0], QUAD_UV[k][1]);
+    });
     indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
   const tri = (a, b, c, nx, ny, nz) => {
     const base = positions.length / 3;
-    for (const p of [a, b, c]) {
+    [a, b, c].forEach((p, k) => {
       positions.push(p[0], p[1], p[2]);
       normals.push(nx, ny, nz);
-    }
+      uvs.push(TRI_UV[k][0], TRI_UV[k][1]);
+    });
     indices.push(base, base + 1, base + 2);
   };
   // corners
@@ -355,7 +405,7 @@ export function wedge([w, h, d]) {
   // two end caps (+z, -z)
   tri(A, B, C, 0, 0, 1);
   tri(D, F, E, 0, 0, -1);
-  return { positions, normals, indices };
+  return { positions, normals, uvs, indices };
 }
 
 // Regular n-gon prism, axis +Y: n side quads + two n-gon fan caps. n >= 3.
@@ -364,9 +414,11 @@ export function prism(sides, radius, height) {
   const hh = height / 2;
   const positions = [];
   const normals = [];
+  const uvs = [];
   const indices = [];
 
-  // sides: each face is flat, so give each its own 4 vertices with a face normal
+  // sides: each face is flat, so give each its own 4 vertices with a face normal.
+  // UVs: each side face covers the unit square, u 0→1 along the edge, v 0 top → 1 bottom (C80).
   for (let i = 0; i < n; i++) {
     const t0 = (i / n) * 2 * Math.PI;
     const t1 = ((i + 1) / n) * 2 * Math.PI;
@@ -376,17 +428,22 @@ export function prism(sides, radius, height) {
     const base = positions.length / 3;
     positions.push(radius * x0, hh, radius * z0, radius * x1, hh, radius * z1, radius * x1, -hh, radius * z1, radius * x0, -hh, radius * z0);
     for (let k = 0; k < 4; k++) normals.push(mx, 0, mz);
+    uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
     indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
-  // caps
+  // caps: planar disc map, v flipped on the bottom (C80)
   for (const [y, ny] of [[hh, 1], [-hh, -1]]) {
     const center = positions.length / 3;
     positions.push(0, y, 0);
     normals.push(0, ny, 0);
+    uvs.push(0.5, 0.5);
     for (let i = 0; i < n; i++) {
       const t = (i / n) * 2 * Math.PI;
-      positions.push(radius * Math.cos(t), y, radius * Math.sin(t));
+      const cx = Math.cos(t);
+      const cz = Math.sin(t);
+      positions.push(radius * cx, y, radius * cz);
       normals.push(0, ny, 0);
+      uvs.push((cx + 1) / 2, ny > 0 ? (cz + 1) / 2 : (1 - cz) / 2);
     }
     for (let i = 0; i < n; i++) {
       const v0 = center + 1 + i;
@@ -395,5 +452,5 @@ export function prism(sides, radius, height) {
       else indices.push(center, v0, v1);
     }
   }
-  return { positions, normals, indices };
+  return { positions, normals, uvs, indices };
 }

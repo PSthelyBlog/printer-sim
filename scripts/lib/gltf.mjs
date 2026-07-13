@@ -26,13 +26,23 @@ export function hexToLinearRgb(hex) {
 
 // Assembles the scene JSON and its concatenated binary buffer, leaving the
 // buffer's container to the caller (.gltf embeds it, .glb chunks it).
-export function assembleGltf(root, { generator = 'printer-sim' } = {}) {
+// imageMode decides where texture images live (C88): 'dataUri' embeds each
+// as a base64 data: URI in images[].uri (self-contained .gltf JSON, C11);
+// 'bufferView' packs the bytes into the binary buffer (.glb BIN chunk).
+// Texture structures (TEXCOORD_0, samplers/textures/images) are emitted only
+// when a material declares a texture — no texture, no new bytes (C95).
+export function assembleGltf(root, { generator = 'printer-sim', imageMode = 'dataUri' } = {}) {
   const nodes = [];
   const meshes = [];
   const materials = [];
   const materialIndex = new Map();
   const accessors = [];
   const bufferViews = [];
+  const samplers = [];
+  const textures = [];
+  const images = [];
+  const textureIndex = new Map(); // registry key -> textures[] index
+  const registry = root.textures ?? {};
   const chunks = [];
   let byteOffset = 0;
   const stats = { nodes: 0, meshes: 0, vertices: 0, triangles: 0 };
@@ -43,10 +53,41 @@ export function assembleGltf(root, { generator = 'printer-sim' } = {}) {
       chunks.push(Buffer.alloc(padding));
       byteOffset += padding;
     }
-    bufferViews.push({ buffer: 0, byteOffset, byteLength: buf.length, target });
+    const view = { buffer: 0, byteOffset, byteLength: buf.length };
+    if (target !== undefined) view.target = target;
+    bufferViews.push(view);
     chunks.push(buf);
     byteOffset += buf.length;
     return bufferViews.length - 1;
+  }
+
+  // One image entry per distinct texture key however many parts use it (C89);
+  // one shared sampler (linear filtering, repeat wrap).
+  function addTexture(key) {
+    if (textureIndex.has(key)) return textureIndex.get(key);
+    const { bytes, mimeType } = registry[key];
+    if (samplers.length === 0) {
+      samplers.push({ magFilter: 9729, minFilter: 9729, wrapS: 10497, wrapT: 10497 });
+    }
+    const image =
+      imageMode === 'bufferView'
+        ? { bufferView: addBufferView(bytes), mimeType }
+        : { uri: `data:${mimeType};base64,${bytes.toString('base64')}` };
+    images.push(image);
+    textures.push({ sampler: 0, source: images.length - 1 });
+    textureIndex.set(key, textures.length - 1);
+    return textures.length - 1;
+  }
+
+  function addVec2Accessor(values) {
+    const arr = new Float32Array(values);
+    accessors.push({
+      bufferView: addBufferView(Buffer.from(arr.buffer), ARRAY_BUFFER),
+      componentType: FLOAT,
+      count: arr.length / 2,
+      type: 'VEC2',
+    });
+    return accessors.length - 1;
   }
 
   function addVec3Accessor(values, withMinMax) {
@@ -91,6 +132,7 @@ export function assembleGltf(root, { generator = 'printer-sim' } = {}) {
       metalness: mat?.metalness ?? DEFAULT_MATERIAL.metalness,
       roughness: mat?.roughness ?? DEFAULT_MATERIAL.roughness,
       opacity: mat?.opacity ?? DEFAULT_MATERIAL.opacity,
+      textureRef: mat?.textureRef ?? null,
       doubleSided,
     };
     const key = JSON.stringify(resolved);
@@ -103,6 +145,11 @@ export function assembleGltf(root, { generator = 'printer-sim' } = {}) {
         roughnessFactor: resolved.roughness,
       },
     };
+    // C82: the texture multiplies baseColorFactor (glTF semantics) — the
+    // declared color keeps riding in the factor, texCoord is set 0 explicitly
+    if (resolved.textureRef !== null) {
+      material.pbrMetallicRoughness.baseColorTexture = { index: addTexture(resolved.textureRef), texCoord: 0 };
+    }
     if (resolved.opacity < 1) material.alphaMode = 'BLEND';
     if (resolved.doubleSided) material.doubleSided = true;
     materials.push(material);
@@ -113,14 +160,19 @@ export function assembleGltf(root, { generator = 'printer-sim' } = {}) {
   function addMesh(sceneNode) {
     const part = sceneNode.part;
     const geom = geometryFor(part);
+    const attributes = {
+      POSITION: addVec3Accessor(geom.positions, true),
+      NORMAL: addVec3Accessor(geom.normals, false),
+    };
+    // C95: TEXCOORD_0 only when this part's material declares a texture
+    if (part.material?.textureRef !== undefined && geom.uvs !== undefined) {
+      attributes.TEXCOORD_0 = addVec2Accessor(geom.uvs);
+    }
     meshes.push({
       name: sceneNode.name,
       primitives: [
         {
-          attributes: {
-            POSITION: addVec3Accessor(geom.positions, true),
-            NORMAL: addVec3Accessor(geom.normals, false),
-          },
+          attributes,
           indices: addIndexAccessor(geom.indices, geom.positions.length / 3),
           material: addMaterial(part.material, geom.doubleSided === true),
         },
@@ -162,6 +214,8 @@ export function assembleGltf(root, { generator = 'printer-sim' } = {}) {
     nodes,
     meshes,
     materials,
+    // texture arrays appear only when textures were declared (C95)
+    ...(textures.length > 0 ? { textures, images, samplers } : {}),
     accessors,
     bufferViews,
   };

@@ -212,3 +212,69 @@ describe('mesh2d dispatch (C14)', () => {
     expect(mesh2d(cw).positions).toEqual(mesh2d(ccw).positions);
   });
 });
+
+// --- v0.6 UVs (C80, C81) ----------------------------------------------------
+// Flat faces / extrusion caps: the outline's own (x, y) normalized to its
+// bounding SQUARE (both axes over the larger extent), u = 0 at min-x,
+// v = 0 at max-y. Walls: u = cumulative perimeter fraction, v = 0 front → 1 back.
+describe('UVs (C80, C81)', () => {
+  // an L-shaped simple polygon with a known non-square bbox: [0,4]×[0,2], m = 4
+  const L = [[0, 0], [4, 0], [4, 1], [1, 1], [1, 2], [0, 2]];
+
+  // @clause C80
+  it('flatMesh: UVs are the outline normalized to its bounding square (exact, non-square bbox)', () => {
+    const geom = flatMesh(L);
+    const expected = L.flatMap(([x, y]) => [(x - 0) / 4, (2 - y) / 4]);
+    expect(geom.uvs).toEqual(expected);
+    expect(geom.uvs.length).toBe((geom.positions.length / 3) * 2);
+  });
+
+  // @clause C80
+  it('extrudeMesh: both caps carry the outline map; walls sweep u by exact perimeter fractions', () => {
+    const depth = 0.8;
+    const geom = extrudeMesh(L, depth);
+    const n = L.length;
+    const capUV = L.flatMap(([x, y]) => [x / 4, (2 - y) / 4]);
+    expect(geom.uvs.slice(0, n * 2)).toEqual(capUV); // front cap
+    expect(geom.uvs.slice(n * 2, n * 4)).toEqual(capUV); // back cap
+    // walls: recompute the perimeter independently
+    const lens = L.map((p, i) => {
+      const q = L[(i + 1) % n];
+      return Math.hypot(q[0] - p[0], q[1] - p[1]);
+    });
+    const P = lens.reduce((a, b) => a + b, 0);
+    let along = 0;
+    for (let i = 0; i < n; i++) {
+      const u0 = along / P;
+      const u1 = (along + lens[i]) / P;
+      along += lens[i];
+      const base = (2 * n + i * 4) * 2;
+      expect(geom.uvs.slice(base, base + 8)).toEqual([u0, 0, u0, 1, u1, 1, u1, 0]);
+    }
+  });
+
+  // @clause C81
+  it('every 2D mesh emits finite [0,1]² UVs and non-degenerate texture-space triangles', () => {
+    const meshes = [
+      flatMesh(circleOutline(1.3, 24)),
+      flatMesh(roundedRectOutline([2, 1], 0.3, 4)),
+      extrudeMesh(ensureCCW(L), 0.5),
+    ];
+    for (const geom of meshes) {
+      expect(geom.uvs.length).toBe((geom.positions.length / 3) * 2);
+      for (const c of geom.uvs) {
+        expect(Number.isFinite(c)).toBe(true);
+        expect(c).toBeGreaterThanOrEqual(0);
+        expect(c).toBeLessThanOrEqual(1);
+      }
+      for (let t = 0; t < geom.indices.length; t += 3) {
+        const [ia, ib, ic] = [geom.indices[t], geom.indices[t + 1], geom.indices[t + 2]];
+        const [ua, va] = [geom.uvs[ia * 2], geom.uvs[ia * 2 + 1]];
+        const [ub, vb] = [geom.uvs[ib * 2], geom.uvs[ib * 2 + 1]];
+        const [uc, vc] = [geom.uvs[ic * 2], geom.uvs[ic * 2 + 1]];
+        const uvArea = Math.abs((ub - ua) * (vc - va) - (uc - ua) * (vb - va)) / 2;
+        expect(uvArea).toBeGreaterThan(1e-12);
+      }
+    }
+  });
+});

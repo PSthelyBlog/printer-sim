@@ -156,6 +156,9 @@ export const SCALAR_FIELDS = [
 ];
 export const VEC_FIELDS = ['translate', 'rotate', 'scale', 'size', 'offset', 'counts', 'spacing'];
 const MATERIAL_NUMERIC_FIELDS = ['metalness', 'roughness', 'opacity'];
+// texture numeric fields join the walk (C90), so C32's constraints apply to
+// their evaluated results exactly as to literals
+export const TEXTURE_NUMERIC_FIELDS = ['size', 'tiles', 'seed'];
 
 // Substitute expressions throughout a raw parsed blueprint. Returns
 // { doc, errors } — doc has every expression replaced by its value.
@@ -199,6 +202,13 @@ function substitutePart(part, path, evalAt) {
     const material = { ...out.material };
     for (const field of MATERIAL_NUMERIC_FIELDS) {
       if (field in material) material[field] = evalAt(material[field], `${path}.material.${field}`);
+    }
+    if (material.texture !== null && typeof material.texture === 'object' && !Array.isArray(material.texture)) {
+      const texture = { ...material.texture };
+      for (const field of TEXTURE_NUMERIC_FIELDS) {
+        if (field in texture) texture[field] = evalAt(texture[field], `${path}.material.texture.${field}`);
+      }
+      material.texture = texture;
     }
     out.material = material;
   }

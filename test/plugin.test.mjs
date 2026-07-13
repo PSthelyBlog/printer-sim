@@ -118,3 +118,39 @@ describe('documented conventions (C19)', () => {
     }
   });
 });
+
+// --- v0.6: the texture surface is taught in BOTH plugin surfaces ----------------
+
+describe('textures are taught (v0.6 surfaces)', () => {
+  // @clause C83
+  it('the skill documents all four patterns, image files, budgets, and the UV table', () => {
+    const skill = read('skills/blueprint-authoring/SKILL.md');
+    for (const p of ['checker', 'stripes', 'gradient', 'noise']) expect(skill, p).toContain(`\`${p}\``);
+    expect(skill).toContain('"image"');
+    expect(skill).toContain('TEXCOORD_0');
+    expect(skill).toContain('2048'); // generated-size budget (C92)
+    expect(skill).toContain('4 MiB'); // image-file budget (C92)
+    expect(skill.toLowerCase()).toContain('seam'); // UV conventions documented (C80)
+    expect(skill).toContain('seed'); // noise determinism surface (C85)
+  });
+
+  // @clause C91, C94
+  it('the skill documents the boolean-texture rejection and the OBJ/SVG line', () => {
+    const skill = read('skills/blueprint-authoring/SKILL.md');
+    expect(skill).toMatch(/texture.*(on or inside a boolean|inside a boolean is rejected)/i);
+    expect(skill).toMatch(/OBJ and SVG print exactly as if the\s+texture were absent/);
+  });
+
+  // @clause C90
+  it('the skill documents that deformers never change UVs and texture fields take expressions', () => {
+    const skill = read('skills/blueprint-authoring/SKILL.md');
+    expect(skill).toMatch(/[Dd]eformers reshape a part but never change its UVs/);
+    expect(skill).toMatch(/`size`, `tiles`, and `seed` accept parameter expressions/);
+  });
+
+  it('the /print command teaches the texture surface too', () => {
+    const cmd = read('commands/print.md');
+    expect(cmd).toContain('texture');
+    for (const p of ['checker', 'stripes', 'gradient', 'noise']) expect(cmd).toContain(p);
+  });
+});

@@ -169,3 +169,49 @@ describe('determinism and golden (C48)', () => {
     expect(buffer.equals(golden)).toBe(true);
   });
 });
+
+// --- v0.6 textures in the binary container (C88) --------------------------------
+
+import { generatePattern, sniffImage } from '../scripts/lib/texture.mjs';
+
+describe('textured GLB (C88)', () => {
+  const texturedScene = (texture) => {
+    const bp = JSON.stringify({
+      blueprint: 1, name: 'm',
+      parts: [{ type: 'box', name: 'crate', size: [1, 1, 1], material: { texture } }],
+    });
+    const r = composeScene('/m/m.json', (p) => (p === '/m/m.json' ? bp : null));
+    expect(r.ok).toBe(true);
+    return r.root;
+  };
+
+  function parseGlb(buf) {
+    const jsonLen = buf.readUInt32LE(12);
+    const json = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
+    const binStart = 20 + jsonLen + 8;
+    return { json, bin: buf.subarray(binStart) };
+  }
+
+  // @clause C88
+  it('packs the image into the BIN chunk as a bufferView whose bytes are exactly the generated PNG', () => {
+    const CHECKER = { pattern: 'checker', size: 8, tiles: 2, colors: ['#ff0000', '#0000ff'] };
+    const { buffer } = buildGlb(texturedScene(CHECKER));
+    const { json, bin } = parseGlb(buffer);
+    expect(json.images).toHaveLength(1);
+    expect(json.images[0].uri).toBeUndefined(); // in the container, not a data URI
+    expect(json.images[0].mimeType).toBe('image/png');
+    const view = json.bufferViews[json.images[0].bufferView];
+    const bytes = bin.subarray(view.byteOffset, view.byteOffset + view.byteLength);
+    expect(sniffImage(bytes)).toBe('image/png');
+    expect(Buffer.from(bytes).equals(generatePattern(CHECKER).bytes)).toBe(true);
+    // the texture chain resolves inside the binary too
+    const tex = json.materials[0].pbrMetallicRoughness.baseColorTexture;
+    expect(json.textures[tex.index].source).toBe(0);
+  });
+
+  // @clause C48
+  it('a textured .glb is byte-deterministic on repeat', () => {
+    const noise = { pattern: 'noise', size: 16, seed: 3 };
+    expect(buildGlb(texturedScene(noise)).buffer.equals(buildGlb(texturedScene(noise)).buffer)).toBe(true);
+  });
+});

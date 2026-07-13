@@ -390,3 +390,257 @@ describe('tessellate dispatch', () => {
     expect(() => tessellate({ type: 'teapot' })).toThrow(/no tessellator .* "teapot"/);
   });
 });
+
+// --- v0.6 UVs -------------------------------------------------------------
+// Analytic UV oracles (C80): a vertex's texture coordinates must equal the
+// closed-form parameterization of its POSITION, recomputed here independently
+// — exact identities, not range checks. Topology oracles (C81): UV range/
+// finiteness census, positive texture-space area for geometrically
+// non-degenerate triangles, and a seam census (duplicate position+normal
+// pairs may differ in UV only by the documented |Δu| = 1 wrap).
+
+const TAU = 2 * Math.PI;
+// angle of (x, z) from +x toward +z as a fraction of a full turn, in [0, 1)
+function angleFrac(x, z) {
+  const a = Math.atan2(z, x) / TAU;
+  return a < 0 ? a + 1 : a;
+}
+// compare u against an angular fraction, allowing the seam column (0 vs 1)
+function expectUWrap(u, frac) {
+  const d = Math.abs(u - frac);
+  expect(Math.min(d, Math.abs(d - 1))).toBeLessThan(1e-9);
+}
+
+function uvAt(geom, i) {
+  return [geom.uvs[i * 2], geom.uvs[i * 2 + 1]];
+}
+
+function posAt(geom, i) {
+  return geom.positions.slice(i * 3, i * 3 + 3);
+}
+
+const ALL_PRIMS = () => [
+  ['box', box([1.5, 2, 0.5])],
+  ['sphere', sphere(1.2, 16, 8)],
+  ['cylinder', cylinder(0.7, 0.7, 2, 12)],
+  ['cone', cylinder(0, 0.9, 1.5, 12)],
+  ['torus', torus(1.5, 0.4, 8, 12)],
+  ['plane', plane([2, 1])],
+  ['capsule', capsule(0.5, 1.4, 12, 4)],
+  ['tube', tube(0.4, 0.9, 1.2, 12)],
+  ['wedge', wedge([1, 2, 3])],
+  ['prism', prism(6, 1, 2)],
+];
+
+describe('UV census (C80, C81)', () => {
+  // @clause C80
+  it('every primitive emits one finite [0,1]² UV pair per vertex', () => {
+    for (const [name, geom] of ALL_PRIMS()) {
+      expect(geom.uvs.length, name).toBe((geom.positions.length / 3) * 2);
+      for (const c of geom.uvs) {
+        expect(Number.isFinite(c), name).toBe(true);
+        expect(c, name).toBeGreaterThanOrEqual(0);
+        expect(c, name).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  // @clause C81
+  it('geometrically non-degenerate triangles have positive texture-space area', () => {
+    for (const [name, geom] of ALL_PRIMS()) {
+      for (let t = 0; t < geom.indices.length; t += 3) {
+        const [ia, ib, ic] = [geom.indices[t], geom.indices[t + 1], geom.indices[t + 2]];
+        const a = posAt(geom, ia);
+        const b = posAt(geom, ib);
+        const c = posAt(geom, ic);
+        const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        const e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        const cx = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        const geomArea = Math.hypot(...cx) / 2;
+        if (geomArea < 1e-9) continue; // degenerate in space (e.g. capsule pole ring) — exempt
+        const [ua, va] = uvAt(geom, ia);
+        const [ub, vb] = uvAt(geom, ib);
+        const [uc, vc] = uvAt(geom, ic);
+        const uvArea = Math.abs((ub - ua) * (vc - va) - (uc - ua) * (vb - va)) / 2;
+        expect(uvArea, `${name} tri@${t}`).toBeGreaterThan(1e-12);
+      }
+    }
+  });
+
+  // @clause C81
+  it('duplicate position+normal vertices differ in UV only by the documented |Δu|=1 seam wrap', () => {
+    for (const [name, geom] of ALL_PRIMS()) {
+      const seen = new Map();
+      const nv = geom.positions.length / 3;
+      for (let i = 0; i < nv; i++) {
+        const key = [...posAt(geom, i), geom.normals[i * 3], geom.normals[i * 3 + 1], geom.normals[i * 3 + 2]]
+          .map((x) => x.toFixed(9)).join(',');
+        const uv = uvAt(geom, i);
+        if (!seen.has(key)) {
+          seen.set(key, uv);
+          continue;
+        }
+        const [u0, v0] = seen.get(key);
+        const du = Math.abs(uv[0] - u0);
+        const dv = Math.abs(uv[1] - v0);
+        const same = du < 1e-12 && dv < 1e-12;
+        const seam = Math.abs(du - 1) < 1e-12 && dv < 1e-12;
+        // on the vertical axis (sphere/capsule poles) u is genuinely undefined
+        const [px, , pz] = posAt(geom, i);
+        const pole = Math.hypot(px, pz) < 1e-9 && dv < 1e-12;
+        expect(same || seam || pole, `${name} vertex ${i}`).toBe(true);
+      }
+    }
+  });
+});
+
+describe('UV parameterizations are the closed forms (C80)', () => {
+  // @clause C80
+  it('box: every face covers the unit square with corners exactly {0,1}²', () => {
+    fc.assert(
+      fc.property(dimArb, dimArb, dimArb, (w, h, d) => {
+        const geom = box([w, h, d]);
+        for (let f = 0; f < 6; f++) {
+          const got = [0, 1, 2, 3].map((k) => uvAt(geom, f * 4 + k));
+          expect(got).toEqual([[0, 1], [1, 1], [1, 0], [0, 0]]);
+        }
+      }),
+    );
+  });
+
+  // @clause C80
+  it('sphere: u is the longitude fraction from +x toward +z, v the pole-to-pole fraction', () => {
+    const r = 1.3;
+    const geom = sphere(r, 16, 8);
+    const nv = geom.positions.length / 3;
+    for (let i = 0; i < nv; i++) {
+      const [x, y, z] = posAt(geom, i);
+      const [u, v] = uvAt(geom, i);
+      expect(Math.abs(v - Math.acos(Math.max(-1, Math.min(1, y / r))) / Math.PI)).toBeLessThan(1e-9);
+      if (Math.hypot(x, z) > 1e-9) expectUWrap(u, angleFrac(x, z)); // poles: u is free
+    }
+  });
+
+  // @clause C80
+  it('cylinder wall: u = angle fraction, v = 0 top ring → 1 bottom; caps: planar disc map, v flipped below', () => {
+    const r = 0.8;
+    const h = 2;
+    const n = 12;
+    const geom = cylinder(r, r, h, n);
+    const nv = geom.positions.length / 3;
+    for (let i = 0; i < nv; i++) {
+      const [x, y, z] = posAt(geom, i);
+      const ny = geom.normals[i * 3 + 1];
+      const [u, v] = uvAt(geom, i);
+      if (Math.abs(ny) < 1e-9) {
+        // wall vertex
+        expectUWrap(u, angleFrac(x, z));
+        expect(v).toBe(y > 0 ? 0 : 1);
+      } else if (Math.hypot(x, z) < 1e-12) {
+        expect([u, v]).toEqual([0.5, 0.5]); // cap centers
+      } else {
+        expect(Math.abs(u - (x / r + 1) / 2)).toBeLessThan(1e-9);
+        const expected = ny > 0 ? (z / r + 1) / 2 : (1 - z / r) / 2;
+        expect(Math.abs(v - expected)).toBeLessThan(1e-9);
+      }
+    }
+  });
+
+  // @clause C80
+  it('torus: u = main-angle fraction, v = tube-angle fraction', () => {
+    const R = 1.5;
+    const t = 0.4;
+    const geom = torus(R, t, 8, 12);
+    const nv = geom.positions.length / 3;
+    for (let i = 0; i < nv; i++) {
+      const [x, y, z] = posAt(geom, i);
+      const [u, v] = uvAt(geom, i);
+      expectUWrap(u, angleFrac(x, z));
+      expectUWrap(v, angleFrac((Math.hypot(x, z) - R) / t, y / t));
+    }
+  });
+
+  // @clause C80
+  it('plane: outline normalized to its bounding square, +y at the image top (exact corners, non-square)', () => {
+    // 2×1 plane, larger extent 2: u spans [0,1], v spans [0, 0.5]
+    expect(plane([2, 1]).uvs).toEqual([0, 0.5, 1, 0.5, 1, 0, 0, 0]);
+    // square plane covers the unit square exactly
+    expect(plane([3, 3]).uvs).toEqual([0, 1, 1, 1, 1, 0, 0, 0]);
+  });
+
+  // @clause C80
+  it('capsule: u = angle fraction, v = arc-length fraction from the +y pole', () => {
+    const r = 0.5;
+    const h = 1.4;
+    const hh = h / 2;
+    const L = Math.PI * r + h;
+    const geom = capsule(r, h, 12, 4);
+    const nv = geom.positions.length / 3;
+    for (let i = 0; i < nv; i++) {
+      const [x, y, z] = posAt(geom, i);
+      const [u, v] = uvAt(geom, i);
+      if (Math.hypot(x, z) > 1e-9) expectUWrap(u, angleFrac(x, z));
+      let arc;
+      if (y > hh + 1e-12) arc = r * Math.acos(Math.max(-1, Math.min(1, (y - hh) / r)));
+      else if (y >= -hh - 1e-12) arc = (Math.PI / 2) * r + (hh - y);
+      else arc = (Math.PI / 2) * r + h + r * Math.asin(Math.max(-1, Math.min(1, (-hh - y) / r)));
+      expect(Math.abs(v - arc / L), `vertex ${i}`).toBeLessThan(1e-9);
+    }
+  });
+
+  // @clause C80
+  it('tube: both walls u = angle fraction / v by ring; caps planar map scaled by the OUTER radius', () => {
+    const ri = 0.4;
+    const ro = 0.9;
+    const geom = tube(ri, ro, 1.2, 12);
+    const nv = geom.positions.length / 3;
+    for (let i = 0; i < nv; i++) {
+      const [x, y, z] = posAt(geom, i);
+      const ny = geom.normals[i * 3 + 1];
+      const [u, v] = uvAt(geom, i);
+      if (Math.abs(ny) < 1e-9) {
+        expectUWrap(u, angleFrac(x, z));
+        expect(v).toBe(y > 0 ? 0 : 1);
+      } else {
+        expect(Math.abs(u - (x / ro + 1) / 2)).toBeLessThan(1e-9);
+        const expected = ny > 0 ? (z / ro + 1) / 2 : (1 - z / ro) / 2;
+        expect(Math.abs(v - expected)).toBeLessThan(1e-9);
+      }
+    }
+  });
+
+  // @clause C80
+  it('wedge: quads cover the unit square in corner order; end caps map to (0,1),(1,1),(0,0)', () => {
+    const geom = wedge([1, 2, 3]);
+    // 3 quads of 4 vertices, then 2 triangles of 3
+    for (let f = 0; f < 3; f++) {
+      expect([0, 1, 2, 3].map((k) => uvAt(geom, f * 4 + k))).toEqual([[0, 1], [1, 1], [1, 0], [0, 0]]);
+    }
+    for (let f = 0; f < 2; f++) {
+      expect([0, 1, 2].map((k) => uvAt(geom, 12 + f * 3 + k))).toEqual([[0, 1], [1, 1], [0, 0]]);
+    }
+  });
+
+  // @clause C80
+  it('prism: each side face covers the unit square (u along the edge, v = 0 top → 1 bottom); caps planar', () => {
+    const sides = 6;
+    const r = 1;
+    const geom = prism(sides, r, 2);
+    for (let f = 0; f < sides; f++) {
+      expect([0, 1, 2, 3].map((k) => uvAt(geom, f * 4 + k))).toEqual([[0, 0], [1, 0], [1, 1], [0, 1]]);
+    }
+    // caps follow the disc map (v flipped on the bottom)
+    const nv = geom.positions.length / 3;
+    for (let i = sides * 4; i < nv; i++) {
+      const [x, , z] = posAt(geom, i);
+      const ny = geom.normals[i * 3 + 1];
+      const [u, v] = uvAt(geom, i);
+      if (Math.hypot(x, z) < 1e-12) {
+        expect([u, v]).toEqual([0.5, 0.5]);
+      } else {
+        expect(Math.abs(u - (x / r + 1) / 2)).toBeLessThan(1e-9);
+        expect(Math.abs(v - (ny > 0 ? (z / r + 1) / 2 : (1 - z / r) / 2))).toBeLessThan(1e-9);
+      }
+    }
+  });
+});

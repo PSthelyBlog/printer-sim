@@ -431,3 +431,148 @@ describe('CSG boolean composition', () => {
     expect(meshNames.every((n) => n.startsWith('cell'))).toBe(true);
   });
 });
+
+// --- v0.6 texture resolution (C86, C87, C89, C90, C92) -----------------------
+
+describe('texture resolution at compose (C86–C92)', () => {
+  const bp = (parts, extra = {}) => JSON.stringify({ blueprint: 1, name: 'm', parts, ...extra });
+  const memory = (files) => (p) => files[p] ?? null;
+  const PNG_BYTES = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from('body')]);
+  const CHECKER = { pattern: 'checker', size: 8, tiles: 2 };
+  const boxWith = (texture, name = 'b') => ({ type: 'box', name, size: [1, 1, 1], material: { texture } });
+
+  // @clause C89
+  it('resolves each declared pattern once into the root registry and stamps textureRef', () => {
+    const r = composeScene('/m/m.json', memory({ '/m/m.json': bp([boxWith(CHECKER, 'a'), boxWith(CHECKER, 'b'), boxWith({ ...CHECKER, tiles: 4 }, 'c')]) }));
+    expect(r.ok).toBe(true);
+    const keys = Object.keys(r.root.textures);
+    expect(keys).toHaveLength(2); // two distinct declarations, three uses
+    const [a, b, c] = r.root.children.map((n) => n.part.material.textureRef);
+    expect(a).toBe(b);
+    expect(a).not.toBe(c);
+    expect(r.root.textures[a].mimeType).toBe('image/png');
+    expect(r.root.textures[a].bytes.length).toBeGreaterThan(0);
+  });
+
+  // @clause C86
+  it('embeds a user image file byte-verbatim, resolved relative to the declaring blueprint', () => {
+    const r = composeScene(
+      '/proj/m.json',
+      memory({ '/proj/m.json': bp([boxWith({ image: 'textures/wood.png' })]) }),
+      {},
+      { readBinary: (p) => (p === '/proj/textures/wood.png' ? PNG_BYTES : null) },
+    );
+    expect(r.ok).toBe(true);
+    const entry = Object.values(r.root.textures)[0];
+    expect(entry.bytes.equals(PNG_BYTES)).toBe(true);
+    expect(entry.mimeType).toBe('image/png');
+  });
+
+  // @clause C87
+  it('missing, unrecognized, and over-budget image files are rejections naming the path, producing no scene', () => {
+    const make = (readBinary, maxImageFileBytes) => composeScene(
+      '/p/m.json', memory({ '/p/m.json': bp([boxWith({ image: 'x.png' })]) }), {},
+      { readBinary, ...(maxImageFileBytes !== undefined ? { maxImageFileBytes } : {}) },
+    );
+    const missing = make(() => null);
+    expect(missing.ok).toBe(false);
+    expect(missing.errors[0].path).toBe('parts[0].material.texture.image');
+    expect(missing.errors[0].message).toContain('/p/x.png');
+
+    const garbage = make(() => Buffer.from('not an image'));
+    expect(garbage.ok).toBe(false);
+    expect(garbage.errors[0].message).toContain('unrecognized');
+
+    // @clause C92 — boundary at the injected cap
+    expect(make(() => PNG_BYTES, PNG_BYTES.length).ok).toBe(true);
+    const over = make(() => PNG_BYTES, PNG_BYTES.length - 1);
+    expect(over.ok).toBe(false);
+    expect(over.errors[0].message).toContain('budget');
+  });
+
+  // @clause C92
+  it('the generated-size ceiling is injectable end-to-end: accepted at the limit, rejected one past', () => {
+    const make = (size, maxTextureSize) => composeScene(
+      '/p/m.json', memory({ '/p/m.json': bp([boxWith({ pattern: 'checker', size })]) }), {}, { maxTextureSize },
+    );
+    expect(make(16, 16).ok).toBe(true);
+    const over = make(17, 16);
+    expect(over.ok).toBe(false);
+    expect(over.errors[0].path).toBe('parts[0].material.texture.size');
+    expect(over.errors[0].message).toContain('budget');
+  });
+
+  // @clause C90
+  it('texture numeric fields accept parameter expressions, and constraints apply to the results (C32)', () => {
+    const doc = (tiles) => bp([boxWith({ pattern: 'checker', size: 8, tiles })], { params: { n: 2 } });
+    const good = composeScene('/p/m.json', memory({ '/p/m.json': doc('n * 2') }));
+    expect(good.ok).toBe(true);
+    const key = good.root.children[0].part.material.textureRef;
+    expect(key).toContain('"tiles":4'); // the evaluated value, not the expression
+    const bad = composeScene('/p/m.json', memory({ '/p/m.json': doc('n - 2') }));
+    expect(bad.ok).toBe(false); // tiles 0 rejected exactly like a literal 0
+    expect(bad.errors[0].path).toBe('parts[0].material.texture.tiles');
+  });
+
+  // @clause C89
+  it('one texture across ref instances and array copies stays a single registry entry', () => {
+    const files = {
+      '/p/m.json': bp([
+        { type: 'ref', name: 'r1', file: 'sub.json' },
+        { type: 'ref', name: 'r2', file: 'sub.json' },
+        { type: 'array', name: 'row', mode: 'linear', count: 3, offset: [2, 0, 0], child: boxWith(CHECKER, 'cell') },
+      ]),
+      '/p/sub.json': JSON.stringify({ blueprint: 1, name: 'sub', parts: [boxWith(CHECKER, 'inner')] }),
+    };
+    const r = composeScene('/p/m.json', memory(files));
+    expect(r.ok).toBe(true);
+    expect(Object.keys(r.root.textures)).toHaveLength(1);
+  });
+});
+
+// --- code-review fix: C91 through a ref boundary --------------------------------
+
+describe('textures cannot enter a boolean through a ref (C91, review finding)', () => {
+  // @clause C91 — validation can't see across files (a ref target validates as
+  // its own top-level blueprint), so compose must catch a textured operand on
+  // the BUILT subtree; otherwise material promotion would put a textureRef on
+  // a CSG mesh that has no UVs — an invalid asset written silently.
+  it('a ref operand whose sub-blueprint declares a texture is a rejection naming the operand', () => {
+    const files = {
+      '/p/main.json': JSON.stringify({
+        blueprint: 1, name: 'main',
+        parts: [{
+          type: 'subtract', name: 'result',
+          children: [
+            { type: 'ref', name: 'op1', file: 'textured.json' },
+            { type: 'box', name: 'cutter', size: [0.5, 0.5, 0.5], translate: [0, 0, 0.5] },
+          ],
+        }],
+      }),
+      '/p/textured.json': JSON.stringify({
+        blueprint: 1, name: 'textured',
+        parts: [{ type: 'box', name: 'a', size: [1, 1, 1], material: { texture: { pattern: 'checker' } } }],
+      }),
+    };
+    const r = composeScene('/p/main.json', (p) => files[p] ?? null);
+    expect(r.ok).toBe(false);
+    expect(r.errors[0].path).toBe('parts[0].children[0]');
+    expect(r.errors[0].message).toContain('union/subtract/intersect');
+    expect(r.errors[0].message).toContain('"a"'); // names the textured part
+  });
+
+  // @clause C91
+  it('the same ref prints fine OUTSIDE a boolean', () => {
+    const files = {
+      '/p/main.json': JSON.stringify({
+        blueprint: 1, name: 'main',
+        parts: [{ type: 'ref', name: 'op1', file: 'textured.json' }],
+      }),
+      '/p/textured.json': JSON.stringify({
+        blueprint: 1, name: 'textured',
+        parts: [{ type: 'box', name: 'a', size: [1, 1, 1], material: { texture: { pattern: 'checker' } } }],
+      }),
+    };
+    expect(composeScene('/p/main.json', (p) => files[p] ?? null).ok).toBe(true);
+  });
+});

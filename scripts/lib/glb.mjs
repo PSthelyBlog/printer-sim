@@ -17,7 +17,8 @@ function pad4(length) {
 }
 
 export function buildGlb(root, options = {}) {
-  const { scene, buffer, stats } = assembleGltf(root, options);
+  // texture images pack into the BIN chunk as bufferViews (C88)
+  const { scene, buffer, stats } = assembleGltf(root, { ...options, imageMode: 'bufferView' });
   // the JSON references buffer[0] by length only — its bytes are the BIN chunk
   const gltf = { ...scene, buffers: [{ byteLength: buffer.length }] };
   const jsonBytes = Buffer.from(JSON.stringify(gltf), 'utf8');

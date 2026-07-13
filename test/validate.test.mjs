@@ -386,3 +386,70 @@ describe('CSG boolean validation', () => {
     );
   });
 });
+
+// --- v0.6 textures (C91, C93) -------------------------------------------------
+
+describe('texture validation placement (C91, C93)', () => {
+  const doc = (parts) => ({ blueprint: 1, name: 'm', parts });
+  const solidBox = (name, material) => ({ type: 'box', name, size: [1, 1, 1], ...(material ? { material } : {}) });
+  const CHECKER = { texture: { pattern: 'checker' } };
+
+  // @clause C93
+  it('a texture is a legal material field on a mesh part; its inner faults name their exact path', () => {
+    expect(validateBlueprint(doc([solidBox('a', CHECKER)])).ok).toBe(true);
+    const bad = validateBlueprint(doc([solidBox('a', { texture: { pattern: 'plaid' } })]));
+    expect(bad.ok).toBe(false);
+    expect(bad.errors[0].path).toBe('parts[0].material.texture.pattern');
+  });
+
+  // @clause C91
+  it('a texture on a boolean part itself is a rejection naming the material path', () => {
+    const r = validateBlueprint(doc([{
+      type: 'union', name: 'u', material: CHECKER,
+      children: [solidBox('a'), solidBox('b')],
+    }]));
+    expect(r.ok).toBe(false);
+    expect(r.errors[0].path).toBe('parts[0].material.texture');
+    expect(r.errors[0].message).toContain('union/subtract/intersect');
+  });
+
+  // @clause C91
+  it('a texture anywhere inside a boolean subtree is a rejection — direct operand, and nested through group/array/mirror', () => {
+    const direct = validateBlueprint(doc([{
+      type: 'subtract', name: 's',
+      children: [solidBox('base'), solidBox('tool', CHECKER)],
+    }]));
+    expect(direct.ok).toBe(false);
+    expect(direct.errors[0].path).toBe('parts[0].children[1].material.texture');
+
+    const nested = validateBlueprint(doc([{
+      type: 'intersect', name: 'i',
+      children: [
+        solidBox('base'),
+        { type: 'group', name: 'g', children: [
+          { type: 'mirror', name: 'mir', axis: 'x', child: { type: 'array', name: 'arr', mode: 'linear', count: 2, offset: [1, 0, 0], child: solidBox('leaf', CHECKER) } },
+        ] },
+      ],
+    }]));
+    expect(nested.ok).toBe(false);
+    expect(nested.errors[0].path).toBe('parts[0].children[1].children[0].child.child.material.texture');
+  });
+
+  // @clause C91
+  it('the same texture is fine on a sibling OUTSIDE the boolean', () => {
+    const r = validateBlueprint(doc([
+      { type: 'union', name: 'u', children: [solidBox('a'), solidBox('b')] },
+      solidBox('floor', CHECKER),
+    ]));
+    expect(r.ok).toBe(true);
+  });
+
+  // @clause C92
+  it('validateBlueprint forwards the injectable texture-size ceiling', () => {
+    const sized = (size) => doc([solidBox('a', { texture: { pattern: 'checker', size } })]);
+    expect(validateBlueprint(sized(32), { maxTextureSize: 32 }).ok).toBe(true);
+    const over = validateBlueprint(sized(33), { maxTextureSize: 32 });
+    expect(over.ok).toBe(false);
+    expect(over.errors[0].message).toContain('budget');
+  });
+});

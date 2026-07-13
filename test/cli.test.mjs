@@ -388,3 +388,54 @@ describe('golden master (C1 across code changes)', () => {
     expect(readFileSync(out, 'utf8')).toBe(readFileSync(golden, 'utf8'));
   });
 });
+
+// --- v0.6 textures end-to-end (C86, C87) ------------------------------------------
+
+describe('textures through the CLI', () => {
+  // @clause C86
+  it('prints a blueprint with a real image file on disk, embedded verbatim', () => {
+    const pngBytes = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from('pixels')]);
+    const p = write('teximg/logo.png', '');
+    writeFileSync(p, pngBytes);
+    const bp = write('teximg/crate.blueprint.json', {
+      blueprint: 1, name: 'crate',
+      parts: [{ type: 'box', name: 'body', size: [1, 1, 1], material: { texture: { image: 'logo.png' } } }],
+    });
+    const res = print(bp);
+    expect(res.status, res.stderr).toBe(0);
+    const gltf = JSON.parse(readFileSync(join(dir, 'teximg', 'crate.gltf'), 'utf8'));
+    const embedded = Buffer.from(gltf.images[0].uri.split(',')[1], 'base64');
+    expect(embedded.equals(pngBytes)).toBe(true);
+  });
+
+  // @clause C87
+  it('a missing texture image is exit 1, a path-naming stderr, and no output file (C2, C3)', () => {
+    const bp = write('texmiss/crate.blueprint.json', {
+      blueprint: 1, name: 'crate',
+      parts: [{ type: 'box', name: 'body', size: [1, 1, 1], material: { texture: { image: 'ghost.png' } } }],
+    });
+    const out = join(dir, 'texmiss', 'crate.gltf');
+    const res = print(bp, '-o', out);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('parts[0].material.texture.image');
+    expect(res.stderr).toContain('ghost.png');
+    expect(existsSync(out), 'no output may be written on failure').toBe(false);
+  });
+
+  // @clause C91
+  it('a texture inside a boolean is a validation rejection through the CLI', () => {
+    const bp = write('texbool/model.blueprint.json', {
+      blueprint: 1, name: 'model',
+      parts: [{
+        type: 'subtract', name: 'cut',
+        children: [
+          { type: 'box', name: 'base', size: [2, 2, 2] },
+          { type: 'cylinder', name: 'drill', radius: 0.5, height: 3, material: { texture: { pattern: 'checker' } } },
+        ],
+      }],
+    });
+    const res = print(bp);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('parts[0].children[1].material.texture');
+  });
+});

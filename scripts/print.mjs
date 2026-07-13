@@ -66,9 +66,17 @@ const readFile = (p) => {
     return null;
   }
 };
+// binary twin for texture image files (C86): same degrade-to-null contract
+const readBinary = (p) => {
+  try {
+    return readFileSync(p);
+  } catch {
+    return null;
+  }
+};
 let result;
 try {
-  result = composeScene(input, readFile, params);
+  result = composeScene(input, readFile, params, { readBinary });
 } catch (e) {
   console.error(`error: ${input}: $: ${e.message}`);
   process.exit(1);

@@ -156,3 +156,17 @@ describe('file format (C23, C1)', () => {
     expect(a.text).toBe(readFileSync(join(here, 'goldens', 'showcase.obj'), 'utf8'));
   });
 });
+
+// --- v0.6: OBJ is untouched by textures (C94) ----------------------------------
+
+describe('textures do not exist in OBJ (C94)', () => {
+  // @clause C94
+  it('a textured blueprint prints byte-identically to its untextured twin — single file, v/vn/f only', () => {
+    const textured = scene([{ type: 'box', name: 'crate', size: [1, 2, 3], material: { color: '#ff0000', texture: { pattern: 'checker' } } }]);
+    const plain = scene([{ type: 'box', name: 'crate', size: [1, 2, 3], material: { color: '#ff0000' } }]);
+    const a = buildObj(textured).text;
+    expect(a).toBe(buildObj(plain).text);
+    expect(a).not.toMatch(/^vt /m); // no texture coordinates
+    expect(a).not.toContain('mtllib'); // no material sidecar (C23)
+  });
+});

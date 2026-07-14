@@ -1,6 +1,6 @@
 {
   "name": "printer-sim",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "2D/3D Printer Simulator — Claude authors declarative blueprints and prints them into Three.js-ready glTF assets (games, simulations, industry)",
   "author": {
     "name": "Philippe Sthely",

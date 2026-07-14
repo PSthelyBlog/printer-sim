@@ -77,9 +77,12 @@ place them with `translate`.
 Common part fields (all optional): `translate: [x,y,z]`, `rotate: [x,y,z]`
 degrees, `scale: [x,y,z]` (> 0), and — on shape parts only, not `group`/`ref`
 — `material: { "color": "#rrggbb", "metalness": 0-1, "roughness": 0-1,
-"opacity": 0-1, "texture": {…} }` (a material on a group would silently apply
-to nothing, so it is rejected). Parts without a material print visibly neutral
-gray. `opacity < 1` renders transparent. For `texture` see
+"opacity": 0-1, "emissive": "#rrggbb", "emissiveIntensity": ≥0, "texture": {…} }`
+(a material on a group would silently apply to nothing, so it is rejected).
+Parts without a material print visibly neutral gray. `opacity < 1` renders
+transparent. An `emissive` color makes the surface give off light (a glowing
+brew, rune, or lamp); `emissiveIntensity` scales it — `> 1` drives real bloom
+via the standard `KHR_materials_emissive_strength` extension. For `texture` see
 [Textures](#textures--surface-appearance).
 
 ### Part types
@@ -99,6 +102,7 @@ gray. `opacity < 1` renders transparent. For `texture` see
 | `polygon` | `points: [[x,y],…]` (≥3, simple — self-intersection is rejected) | `extrude` |
 | `circle` | `radius` | `segments` (48), `extrude` |
 | `roundedRect` | `size: [w,h]`, `cornerRadius` | `cornerSegments` (8), `extrude` |
+| `mesh` | `file` (path to a `.obj`, relative to this blueprint) | — imports an external triangle mesh; a first-class mesh part (takes its own `material` and `deform`) |
 | `group` | `children: [parts…]` | — transform applies to all children |
 | `ref` | `file` (path relative to this blueprint) | `params` — instances a sub-model, optionally with its own parameter values |
 | `array` | `mode`, `child` | repeats `child` — see below. Carries its own transform, applied above all copies |
@@ -283,6 +287,29 @@ revolved surfaces:
 
 Deformers reshape a part but never change its UVs — the texture rides the
 bent/twisted/tapered surface.
+
+### Importing external meshes
+
+The constructive primitives excel at hard-surface and modular shapes, but some
+assets are organic — a sculpted statue, a creature, a hero prop no combination
+of boxes and booleans reaches. A `mesh` part imports one from an external
+Wavefront `.obj` (the format every sculpt / DCC / image-to-3D tool exports):
+
+```json
+{ "type": "mesh", "name": "gem", "file": "gem.obj",
+  "material": { "color": "#0e7a4a", "emissive": "#54ffa6", "emissiveIntensity": 3 } }
+```
+
+The `.obj` resolves relative to the blueprint (like a `ref` or an image
+texture) and is read once per print. Only geometry is imported (`v`, `vt`,
+`vn`, `f`; faces are fan-triangulated, and normals are computed when the file
+omits them) — the mesh's appearance comes from the part's own `material`, not
+any `.mtl`. An imported mesh is a **first-class mesh part**: it carries a
+`material`, deformers ride its surface, and it composes through `array`,
+`mirror`, and world transforms exactly like a primitive. This is the hybrid
+workflow — keep the parametric, addressable primitives for everything they do
+well, and drop in an imported mesh only where organic form demands it, with
+both halves living in one blueprint and printing to one glTF.
 
 ### Composing complex models
 

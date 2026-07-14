@@ -1,0 +1,13 @@
+{
+  "blueprint": 1,
+  "name": "hybrid",
+  "parts": [
+    { "type": "box", "name": "base", "size": [1.2, 0.2, 1.2], "translate": [0, 0.1, 0],
+      "material": { "color": "#6b6f76", "roughness": 0.9 } },
+    { "type": "mesh", "name": "gem", "file": "gem.obj", "scale": [0.35, 0.5, 0.35], "translate": [0, 0.7, 0], "rotate": [0, 30, 0],
+      "material": { "color": "#0e7a4a", "roughness": 0.15, "emissive": "#54ffa6", "emissiveIntensity": 3 } },
+    { "type": "array", "name": "studs", "mode": "radial", "count": 4, "radius": 0.45, "axis": "y",
+      "child": { "type": "mesh", "name": "stud", "file": "gem.obj", "scale": [0.08, 0.08, 0.08], "translate": [0, 0.24, 0],
+        "material": { "color": "#c9a24a", "metalness": 1, "roughness": 0.3, "emissive": "#ffcf6a" } } }
+  ]
+}

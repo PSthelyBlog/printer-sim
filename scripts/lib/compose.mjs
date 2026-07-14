@@ -9,8 +9,9 @@ import { validateBlueprint, BOOLEAN_TYPES } from './validate.mjs';
 import { declaredParams, substituteParams } from './params.mjs';
 import { rotationXYZ, applyMatrix } from './transform.mjs';
 import { resolveTexture, textureKey } from './texture.mjs';
+import { parseObj } from './objmesh.mjs';
 
-const MESH_TYPES = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'plane', 'polygon', 'circle', 'roundedRect', 'capsule', 'tube', 'wedge', 'prism'];
+const MESH_TYPES = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'plane', 'polygon', 'circle', 'roundedRect', 'capsule', 'tube', 'wedge', 'prism', 'mesh'];
 
 // Ceiling on total expanded copies per blueprint. Arrays multiply through
 // nesting, so a small blueprint (counts [1000,1000,1000], or nested counts)
@@ -26,7 +27,7 @@ const MAX_COPIES = 100000;
 // (C89): scene nodes carry only the key, so array/mirror clones stay cheap.
 export function composeScene(entryPath, readFile, entryParams = {}, options = {}) {
   const errors = [];
-  const ctx = { ...options, textures: {} };
+  const ctx = { ...options, textures: {}, meshes: {} };
   const root = loadBlueprint(resolve(entryPath), [], readFile, errors, null, entryParams, ctx);
   if (errors.length > 0) return { ok: false, errors };
   root.textures = ctx.textures;
@@ -97,6 +98,17 @@ function loadBlueprint(absPath, ancestors, readFile, errors, refSite, overrides 
     for (const e of textureErrors) errors.push({ file: absPath, ...e });
     return null;
   }
+  // Imported .obj meshes resolve here too (C111): each is read and parsed once
+  // per declaration into a per-run cache keyed by absolute path, and the parsed
+  // geometry is attached to the part. Paths resolve relative to the declaring
+  // blueprint, like refs and image textures (C86). A missing or malformed file
+  // rejects cleanly, naming the referencing part's path (C113).
+  const meshErrors = [];
+  doc.parts.forEach((part, i) => resolveMeshes(part, `parts[${i}]`, absPath, readFile, ctx, meshErrors));
+  if (meshErrors.length > 0) {
+    for (const e of meshErrors) errors.push({ file: absPath, ...e });
+    return null;
+  }
   // Bound the total expansion before anything materializes copies or names
   // (both checkUniqueNames and buildArrayNode would blow up first, otherwise).
   const budgetErrors = [];
@@ -149,6 +161,41 @@ function resolveTextures(part, path, filePath, ctx, errors) {
   }
   if ((part.type === 'array' || part.type === 'mirror') && part.child !== undefined) {
     resolveTextures(part.child, `${path}.child`, filePath, ctx, errors);
+  }
+}
+
+// Resolve every `mesh` part in a validated subtree: read its .obj relative to
+// the declaring blueprint, parse once per distinct absolute path into
+// ctx.meshes, and attach the shared geometry as part.mesh for geometryFor to
+// pick up (C111). Same recursion shape as resolveTextures — reach through
+// group children and array/mirror children. A `mesh` cannot appear inside a
+// boolean's operands as a *textured* mesh (booleans reject textures, C91), but
+// an untextured imported solid is a valid operand and flows through normally.
+function resolveMeshes(part, path, filePath, readFile, ctx, errors) {
+  if (part === null || typeof part !== 'object') return;
+  if (part.type === 'mesh') {
+    const resolvedPath = resolve(dirname(filePath), part.file);
+    const key = `mesh:${resolvedPath}`;
+    if (!(key in ctx.meshes)) {
+      const text = readFile(resolvedPath);
+      if (text === null) {
+        errors.push({ path: `${path}.file`, message: `mesh file not found or unreadable: ${resolvedPath}` });
+        return;
+      }
+      const parsed = parseObj(text);
+      if (!parsed.ok) {
+        errors.push({ path: `${path}.file`, message: `invalid OBJ mesh (${resolvedPath}): ${parsed.message}` });
+        return;
+      }
+      ctx.meshes[key] = parsed.geometry;
+    }
+    part.mesh = ctx.meshes[key];
+  }
+  if (Array.isArray(part.children)) {
+    part.children.forEach((child, i) => resolveMeshes(child, `${path}.children[${i}]`, filePath, readFile, ctx, errors));
+  }
+  if ((part.type === 'array' || part.type === 'mirror') && part.child !== undefined) {
+    resolveMeshes(part.child, `${path}.child`, filePath, readFile, ctx, errors);
   }
 }
 

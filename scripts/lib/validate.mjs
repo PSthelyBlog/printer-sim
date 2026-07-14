@@ -13,6 +13,7 @@ export const PART_TYPES = [
   'box', 'sphere', 'cylinder', 'cone', 'torus', 'plane',
   'polygon', 'circle', 'roundedRect',
   'capsule', 'tube', 'wedge', 'prism',
+  'mesh',
   'group', 'ref', 'array', 'mirror',
   ...BOOLEAN_TYPES,
 ];
@@ -24,12 +25,15 @@ const SHAPE_2D_TYPES = ['polygon', 'circle', 'roundedRect'];
 
 const COMMON_FIELDS = ['type', 'name', 'translate', 'rotate', 'scale'];
 
-// Mesh parts (primitives + 2D shapes) render geometry, so they alone accept a
-// `material` and a `deform` — on a group/ref/array/mirror those would be
-// silent no-ops, rejected as unknown fields (C2's principle; deform C59).
+// Mesh parts (primitives, 2D shapes, and imported meshes) render geometry, so
+// they alone accept a `material` and a `deform` — on a group/ref/array/mirror
+// those would be silent no-ops, rejected as unknown fields (C2's principle;
+// deform C59). An imported `mesh` is a first-class mesh part on both counts:
+// it takes its own material (C112) and deformers ride its surface (C114).
 const MESH_PART_TYPES = [
   'box', 'sphere', 'cylinder', 'cone', 'torus', 'plane',
   'polygon', 'circle', 'roundedRect', 'capsule', 'tube', 'wedge', 'prism',
+  'mesh',
 ];
 // A boolean result renders as one mesh, so it carries a `material` (C74) — but
 // it is NOT a mesh part for `deform` purposes: deformers apply only to a single
@@ -50,6 +54,7 @@ const TYPE_FIELDS = {
   tube: ['innerRadius', 'outerRadius', 'height', 'radialSegments'],
   wedge: ['size'],
   prism: ['sides', 'radius', 'height'],
+  mesh: ['file'],
   group: ['children'],
   ref: ['file', 'params'],
   array: ['mode', 'child', 'count', 'offset', 'counts', 'spacing', 'radius', 'axis', 'angle', 'orient'],
@@ -191,6 +196,13 @@ function validatePart(part, path, errors, options = {}, inBoolean = false) {
       }
       dim('radius');
       dim('height');
+      break;
+    case 'mesh':
+      // C110: the sole geometry source is an external .obj file, resolved and
+      // parsed at compose time relative to this blueprint (like a ref/image).
+      if (typeof part.file !== 'string' || part.file.length === 0) {
+        errors.push({ path: `${path}.file`, message: 'must be a non-empty string (path to an .obj mesh file)' });
+      }
       break;
     case 'polygon':
       checkPoints(part.points, `${path}.points`, errors);
@@ -462,19 +474,27 @@ function checkMaterial(mat, path, errors, options = {}, textureAllowed = true) {
     errors.push({ path, message: 'must be an object' });
     return;
   }
-  const allowed = ['color', 'metalness', 'roughness', 'opacity', 'texture'];
+  const allowed = ['color', 'metalness', 'roughness', 'opacity', 'texture', 'emissive', 'emissiveIntensity'];
   for (const key of Object.keys(mat)) {
     if (!allowed.includes(key)) {
       errors.push({ path: `${path}.${key}`, message: `unknown field (allowed: ${allowed.join(', ')})` });
     }
   }
-  if (mat.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(mat.color)) {
-    errors.push({ path: `${path}.color`, message: 'must be a hex color string like "#4488ff"' });
+  for (const key of ['color', 'emissive']) {
+    if (mat[key] !== undefined && !/^#[0-9a-fA-F]{6}$/.test(mat[key])) {
+      errors.push({ path: `${path}.${key}`, message: 'must be a hex color string like "#4488ff"' });
+    }
   }
   for (const key of ['metalness', 'roughness', 'opacity']) {
     if (mat[key] !== undefined && (!isFiniteNumber(mat[key]) || mat[key] < 0 || mat[key] > 1)) {
       errors.push({ path: `${path}.${key}`, message: 'must be a number between 0 and 1' });
     }
+  }
+  // C115: emissive light output. Intensity is NOT clamped to [0,1] — values
+  // above 1 drive real glow (bloom) via KHR_materials_emissive_strength — so
+  // it is only required to be finite and non-negative.
+  if (mat.emissiveIntensity !== undefined && (!isFiniteNumber(mat.emissiveIntensity) || mat.emissiveIntensity < 0)) {
+    errors.push({ path: `${path}.emissiveIntensity`, message: 'must be a number greater than or equal to 0' });
   }
   if (mat.texture !== undefined) {
     if (!textureAllowed) {

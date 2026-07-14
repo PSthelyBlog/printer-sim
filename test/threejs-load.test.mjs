@@ -250,3 +250,56 @@ describe('v0.5 CSG booleans load and render as solids', () => {
     expect(meshSignedVolume(s.getObjectByName('sym'))).toBeGreaterThan(0.6);
   });
 });
+
+describe('v0.8 hybrid: imported mesh + emissive materials load', () => {
+  let s;
+  beforeAll(async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'printer-sim-v08-'));
+    // an octahedral gem with no vn/vt — normals are computed on import
+    writeFileSync(join(dir, 'gem.obj'), [
+      'v 1 0 0', 'v -1 0 0', 'v 0 1 0', 'v 0 -1 0', 'v 0 0 1', 'v 0 0 -1',
+      'f 3 5 1', 'f 3 1 6', 'f 3 6 2', 'f 3 2 5', 'f 4 1 5', 'f 4 5 2', 'f 4 2 6', 'f 4 6 1', '',
+    ].join('\n'));
+    writeFileSync(join(dir, 'm.blueprint.json'), JSON.stringify({
+      blueprint: 1,
+      name: 'm',
+      parts: [
+        { type: 'mesh', name: 'gem', file: 'gem.obj', material: { color: '#0e7a4a', emissive: '#54ffa6', emissiveIntensity: 3 } },
+        { type: 'box', name: 'lamp', size: [0.5, 0.5, 0.5], translate: [2, 0, 0], material: { emissive: '#ff8800' } },
+      ],
+    }));
+    const out = join(dir, 'm.gltf');
+    const res = spawnSync(process.execPath, [CLI, join(dir, 'm.blueprint.json'), '-o', out], { encoding: 'utf8' });
+    expect(res.status, res.stderr).toBe(0);
+    s = (await loadGltf(readFileSync(out, 'utf8'))).scene;
+  });
+
+  // @clause C110/C114 — the imported mesh is an addressable, real mesh
+  it('the imported mesh loads, is addressable, and carries its parsed geometry', () => {
+    const gem = s.getObjectByName('gem');
+    expect(gem).toBeDefined();
+    expect(gem.geometry.getAttribute('position').count).toBe(6); // octahedron, deduped
+  });
+
+  // @clause C114 — computed import normals arrive unit-length (not zero/NaN)
+  it('the imported mesh has unit-length normals', () => {
+    const n = s.getObjectByName('gem').geometry.getAttribute('normal');
+    for (let i = 0; i < n.count; i++) {
+      expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1, 5);
+    }
+  });
+
+  // @clause C115 — emissive color + KHR_materials_emissive_strength intensity
+  it('emissive with intensity > 1 loads as a glowing material (strength applied)', () => {
+    const mat = s.getObjectByName('gem').material;
+    expect(mat.emissive.g).toBeGreaterThan(0.5); // #54ffa6 is green-dominant
+    expect(mat.emissiveIntensity).toBe(3); // KHR_materials_emissive_strength
+  });
+
+  // @clause C115 — a plain emissive (default intensity) needs no extension
+  it('a default-intensity emissive loads with intensity 1', () => {
+    const mat = s.getObjectByName('lamp').material;
+    expect(mat.emissive.r).toBeGreaterThan(0.3); // #ff8800 is red/orange
+    expect(mat.emissiveIntensity).toBe(1);
+  });
+});

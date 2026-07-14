@@ -43,6 +43,7 @@ export function assembleGltf(root, { generator = 'printer-sim', imageMode = 'dat
   const images = [];
   const textureIndex = new Map(); // registry key -> textures[] index
   const registry = root.textures ?? {};
+  const extensionsUsed = new Set(); // glTF extensions any material actually used
   const chunks = [];
   let byteOffset = 0;
   const stats = { nodes: 0, meshes: 0, vertices: 0, triangles: 0 };
@@ -132,6 +133,8 @@ export function assembleGltf(root, { generator = 'printer-sim', imageMode = 'dat
       metalness: mat?.metalness ?? DEFAULT_MATERIAL.metalness,
       roughness: mat?.roughness ?? DEFAULT_MATERIAL.roughness,
       opacity: mat?.opacity ?? DEFAULT_MATERIAL.opacity,
+      emissive: mat?.emissive ?? null,
+      emissiveIntensity: mat?.emissiveIntensity ?? 1,
       textureRef: mat?.textureRef ?? null,
       doubleSided,
     };
@@ -149,6 +152,18 @@ export function assembleGltf(root, { generator = 'printer-sim', imageMode = 'dat
     // declared color keeps riding in the factor, texCoord is set 0 explicitly
     if (resolved.textureRef !== null) {
       material.pbrMetallicRoughness.baseColorTexture = { index: addTexture(resolved.textureRef), texCoord: 0 };
+    }
+    // C115: emissive light. emissiveFactor is linear like baseColorFactor, and
+    // the glTF core clamps it to [0,1]; an intensity other than 1 (dim or, for
+    // glow, > 1) is carried by KHR_materials_emissive_strength — the standard,
+    // widely-loaded extension for exactly this. Absent an emissive color the
+    // material is byte-for-byte unchanged, so existing assets never shift.
+    if (resolved.emissive !== null) {
+      material.emissiveFactor = hexToLinearRgb(resolved.emissive);
+      if (resolved.emissiveIntensity !== 1) {
+        material.extensions = { KHR_materials_emissive_strength: { emissiveStrength: resolved.emissiveIntensity } };
+        extensionsUsed.add('KHR_materials_emissive_strength');
+      }
     }
     if (resolved.opacity < 1) material.alphaMode = 'BLEND';
     if (resolved.doubleSided) material.doubleSided = true;
@@ -209,6 +224,9 @@ export function assembleGltf(root, { generator = 'printer-sim', imageMode = 'dat
   // here (per ADR-001/ADR-003) is what lets .glb reuse this assembly.
   const scene = {
     asset: { version: '2.0', generator },
+    // listed only when a material actually used one (C95's no-unused-bytes
+    // principle) so a scene with no extensions serializes exactly as before
+    ...(extensionsUsed.size > 0 ? { extensionsUsed: [...extensionsUsed] } : {}),
     scene: 0,
     scenes: [{ name: root.name, nodes: [0] }],
     nodes,
